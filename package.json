@@ -1,0 +1,42 @@
+{
+  "name": "pixelmart",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.20.0",
+  "engines": {
+    "node": ">=20.9.0"
+  },
+  "scripts": {
+    "dev": "concurrently -n web,api -c cyan,green \"corepack pnpm run dev:web\" \"corepack pnpm run dev:api\"",
+    "dev:web": "corepack pnpm run build:shared && corepack pnpm --filter @pixelmart/web dev",
+    "dev:api": "corepack pnpm run build:shared && corepack pnpm --filter @pixelmart/api dev",
+    "build": "corepack pnpm run build:shared && corepack pnpm run build:web && corepack pnpm run build:api",
+    "build:shared": "corepack pnpm --filter @pixelmart/shared build",
+    "build:web": "corepack pnpm --filter @pixelmart/web build",
+    "build:api": "corepack pnpm --filter @pixelmart/api build",
+    "typecheck": "corepack pnpm run build:shared && corepack pnpm --filter @pixelmart/web typecheck && corepack pnpm --filter @pixelmart/api typecheck",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check:env": "corepack pnpm run build:shared && corepack pnpm --filter @pixelmart/api check:env",
+    "test": "corepack pnpm run build:shared && corepack pnpm --filter @pixelmart/shared test && corepack pnpm --filter @pixelmart/api test"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "3.3.7",
+    "@eslint/js": "9.39.5",
+    "@types/node": "24.19.5",
+    "concurrently": "9.2.1",
+    "eslint": "9.39.5",
+    "globals": "16.5.0",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.76.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

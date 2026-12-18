@@ -1,0 +1,20 @@
+export const API_ROUTES = {
+  HEALTH: "/health",
+  PROTECTED: {
+    ME: "/api/protected/me",
+    ADMIN: "/api/protected/admin",
+    SELLER: "/api/protected/seller",
+    BUYER: "/api/protected/buyer",
+  },
+  SELLER_APPLICATIONS: {
+    MINE: "/api/seller-applications/mine",
+    SUBMIT: "/api/seller-applications",
+    BY_ID: "/api/seller-applications/:id",
+    ADMIN_LIST: "/api/admin/seller-applications",
+    ADMIN_BY_ID: "/api/admin/seller-applications/:id",
+    ADMIN_APPROVE: "/api/admin/seller-applications/:id/approve",
+    ADMIN_REJECT: "/api/admin/seller-applications/:id/reject",
+  },
+} as const;
+
+export const API_SERVICE_NAME = "pixelmart-api";

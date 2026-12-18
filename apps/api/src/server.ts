@@ -1,0 +1,53 @@
+import { createApp } from "./app.js";
+import { logger } from "./common/logger.js";
+import { env } from "./config/env.js";
+import { closeDatabase, connectDatabase } from "./db/client.js";
+import { sellerApplicationRepository } from "./repositories/seller-application-repository.js";
+
+const app = createApp();
+
+const server = app.listen(env.API_PORT, () => {
+  logger.info("PixelMart API listening", {
+    port: env.API_PORT,
+    environment: env.NODE_ENV,
+  });
+});
+
+void connectDatabase()
+  .then(() => sellerApplicationRepository.ensureIndexes())
+  .catch(() => {
+    logger.warn("API started without a MongoDB connection");
+  });
+
+async function shutdown(signal: NodeJS.Signals): Promise<void> {
+  logger.info("Shutdown requested", { signal });
+
+  server.close(() => {
+    logger.info("HTTP server closed");
+  });
+
+  const forceExitTimer = setTimeout(() => {
+    logger.warn("Forced shutdown after timeout");
+    process.exit(1);
+  }, 10_000);
+  forceExitTimer.unref();
+
+  try {
+    await closeDatabase();
+    server.closeAllConnections?.();
+    clearTimeout(forceExitTimer);
+    process.exit(0);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "unknown error";
+    logger.error("Error during shutdown", { reason });
+    process.exit(1);
+  }
+}
+
+process.once("SIGINT", () => {
+  void shutdown("SIGINT");
+});
+
+process.once("SIGTERM", () => {
+  void shutdown("SIGTERM");
+});

@@ -1,0 +1,48 @@
+import { API_ROUTES, API_SERVICE_NAME, type HealthResponse } from "@pixelmart/shared";
+import cors from "cors";
+import express, { type Express, type Request, type Response } from "express";
+
+import { errorHandler } from "./common/error-handler.js";
+import { logger } from "./common/logger.js";
+import { notFound } from "./common/not-found.js";
+import { requestLogger } from "./common/request-logger.js";
+import { corsOptions } from "./config/cors.js";
+import { getConnectionState } from "./db/client.js";
+import {
+  adminSellerApplicationsRouter,
+  sellerApplicationsRouter,
+} from "./routes/seller-applications.js";
+import { protectedRouter } from "./routes/protected.js";
+
+export function createApp(): Express {
+  const app = express();
+
+  app.disable("x-powered-by");
+  app.use(cors(corsOptions));
+  app.use(express.json({ limit: "1mb" }));
+  app.use(requestLogger);
+
+  app.get(API_ROUTES.HEALTH, (_request: Request, response: Response) => {
+    const payload: HealthResponse = {
+      status: "ok",
+      service: API_SERVICE_NAME,
+      timestamp: new Date().toISOString(),
+      uptimeSeconds: Math.round(process.uptime()),
+      checks: {
+        mongodb: getConnectionState(),
+      },
+    };
+
+    response.status(200).json(payload);
+  });
+
+  app.use(protectedRouter);
+  app.use(sellerApplicationsRouter);
+  app.use(adminSellerApplicationsRouter);
+
+  app.use(notFound);
+  app.use(errorHandler);
+
+  logger.info("Express application configured");
+  return app;
+}
