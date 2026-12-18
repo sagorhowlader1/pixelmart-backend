@@ -2,6 +2,7 @@ import { createApp } from "./app.js";
 import { logger } from "./common/logger.js";
 import { env } from "./config/env.js";
 import { closeDatabase, connectDatabase } from "./db/client.js";
+import { categoryRepository } from "./repositories/category-repository.js";
 import { sellerApplicationRepository } from "./repositories/seller-application-repository.js";
 
 const app = createApp();
@@ -14,7 +15,12 @@ const server = app.listen(env.API_PORT, () => {
 });
 
 void connectDatabase()
-  .then(() => sellerApplicationRepository.ensureIndexes())
+  .then(async () => {
+    await Promise.all([
+      sellerApplicationRepository.ensureIndexes(),
+      categoryRepository.ensureIndexes(),
+    ]);
+  })
   .catch(() => {
     logger.warn("API started without a MongoDB connection");
   });

@@ -9,6 +9,10 @@ import { requestLogger } from "./common/request-logger.js";
 import { corsOptions } from "./config/cors.js";
 import { getConnectionState } from "./db/client.js";
 import {
+  adminCategoriesRouter,
+  categoriesRouter,
+} from "./routes/categories.js";
+import {
   adminSellerApplicationsRouter,
   sellerApplicationsRouter,
 } from "./routes/seller-applications.js";
@@ -37,6 +41,8 @@ export function createApp(): Express {
   });
 
   app.use(protectedRouter);
+  app.use(categoriesRouter);
+  app.use(adminCategoriesRouter);
   app.use(sellerApplicationsRouter);
   app.use(adminSellerApplicationsRouter);
 
