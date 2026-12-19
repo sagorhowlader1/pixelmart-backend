@@ -20,6 +20,11 @@ export const API_ROUTES = {
     ADMIN_APPROVE: "/api/admin/seller-applications/:id/approve",
     ADMIN_REJECT: "/api/admin/seller-applications/:id/reject",
   },
+  PRODUCTS: {
+    CREATE: "/api/products",
+    MINE: "/api/products/mine",
+    MINE_BY_ID: "/api/products/mine/:id",
+  },
 } as const;
 
 export const API_SERVICE_NAME = "pixelmart-api";

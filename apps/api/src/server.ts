@@ -3,6 +3,7 @@ import { logger } from "./common/logger.js";
 import { env } from "./config/env.js";
 import { closeDatabase, connectDatabase } from "./db/client.js";
 import { categoryRepository } from "./repositories/category-repository.js";
+import { productRepository } from "./repositories/product-repository.js";
 import { sellerApplicationRepository } from "./repositories/seller-application-repository.js";
 
 const app = createApp();
@@ -19,6 +20,7 @@ void connectDatabase()
     await Promise.all([
       sellerApplicationRepository.ensureIndexes(),
       categoryRepository.ensureIndexes(),
+      productRepository.ensureIndexes(),
     ]);
   })
   .catch(() => {

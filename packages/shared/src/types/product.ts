@@ -22,6 +22,13 @@ export interface ProductDigitalFileMetadata {
   size?: number;
 }
 
+/** Public-facing digital file summary; private storage identifiers are never exposed. */
+export interface ProductDigitalFileSummary {
+  originalName?: string;
+  mimeType?: string;
+  size?: number;
+}
+
 export interface ProductView {
   id: string;
   sellerId: string;
@@ -32,7 +39,7 @@ export interface ProductView {
   fullDescription: string;
   thumbnail: ProductImageMetadata;
   previewImages: ProductImageMetadata[];
-  digitalFile: ProductDigitalFileMetadata;
+  digitalFile: ProductDigitalFileSummary;
   regularPrice: number;
   discountPrice?: number | null;
   tags: string[];

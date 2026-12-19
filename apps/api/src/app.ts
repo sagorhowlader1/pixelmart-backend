@@ -8,10 +8,8 @@ import { notFound } from "./common/not-found.js";
 import { requestLogger } from "./common/request-logger.js";
 import { corsOptions } from "./config/cors.js";
 import { getConnectionState } from "./db/client.js";
-import {
-  adminCategoriesRouter,
-  categoriesRouter,
-} from "./routes/categories.js";
+import { adminCategoriesRouter, categoriesRouter } from "./routes/categories.js";
+import { productsRouter } from "./routes/products.js";
 import {
   adminSellerApplicationsRouter,
   sellerApplicationsRouter,
@@ -45,6 +43,7 @@ export function createApp(): Express {
   app.use(adminCategoriesRouter);
   app.use(sellerApplicationsRouter);
   app.use(adminSellerApplicationsRouter);
+  app.use(productsRouter);
 
   app.use(notFound);
   app.use(errorHandler);
