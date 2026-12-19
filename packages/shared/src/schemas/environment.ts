@@ -56,8 +56,14 @@ const adminBootstrapSchema = z.object({
   ADMIN_BOOTSTRAP_EMAILS: optionalNonEmptyString,
 });
 
+const integrationEnvironmentSchema = z.object({
+  /** Server-side only. Never expose this key to client bundles, props, or logs. */
+  IMGBB_API_KEY: optionalNonEmptyString,
+});
+
 export const environmentSchema = baseEnvironmentSchema
   .extend(authEnvironmentSchema.shape)
-  .extend(adminBootstrapSchema.shape);
+  .extend(adminBootstrapSchema.shape)
+  .extend(integrationEnvironmentSchema.shape);
 
 export type Environment = z.infer<typeof environmentSchema>;

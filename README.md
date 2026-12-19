@@ -2,7 +2,7 @@
 
 PixelMart is a premium digital product marketplace foundation. Phase 2 adds Better Auth authentication, persistent sessions, and server-side role-based authorization on top of the Phase 1 TypeScript monorepo.
 
-Catalog workflows, orders, payments, AI recommendations, and dashboards are intentionally excluded from this phase. See [docs/phase-2-auth.md](docs/phase-2-auth.md) for the full Phase 2 guide.
+Catalog workflows, orders, payments, AI recommendations, and dashboards are intentionally excluded from this phase. See [docs/phase-2-auth.md](docs/phase-2-auth.md) for the full Phase 2 guide and [docs/phase-3-step2-categories.md](docs/phase-3-step2-categories.md) for Admin category management.
 
 ## Technology stack
 
@@ -160,3 +160,7 @@ Excluded:
 - AI recommendations
 - Fake dashboard data
 - Real credentials in source control
+
+## Phase 3 Step 2 — Category management
+
+Admin-only endpoints manage `categories` with shared Zod contracts, native MongoDB indexes, JWT/RBAC authorization, duplicate name/slug protection, ObjectId validation, and product-reference protection on deactivation. The `/admin/categories` page provides list, create, edit, deactivate/reactivate, validation feedback, confirmation, and toast states. See [docs/phase-3-step2-categories.md](docs/phase-3-step2-categories.md) for endpoints, data model, and Admin usage.

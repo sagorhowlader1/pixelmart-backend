@@ -6,6 +6,11 @@ export const API_ROUTES = {
     SELLER: "/api/protected/seller",
     BUYER: "/api/protected/buyer",
   },
+  CATEGORIES: {
+    LIST: "/api/categories",
+    ADMIN_LIST: "/api/admin/categories",
+    ADMIN_BY_ID: "/api/admin/categories/:id",
+  },
   SELLER_APPLICATIONS: {
     MINE: "/api/seller-applications/mine",
     SUBMIT: "/api/seller-applications",
