@@ -29,6 +29,10 @@ export interface ProductDigitalFileSummary {
   size?: number;
 }
 
+export interface ProductImageUploadResponse {
+  image: ProductImageMetadata;
+}
+
 export interface ProductView {
   id: string;
   sellerId: string;

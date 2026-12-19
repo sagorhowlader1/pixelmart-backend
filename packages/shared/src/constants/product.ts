@@ -37,3 +37,15 @@ export const PRODUCT_STORAGE_KEY_MAX_LENGTH = 500;
 export const PRODUCT_FILE_NAME_MAX_LENGTH = 255;
 export const PRODUCT_IMAGE_MIME_TYPE_MAX_LENGTH = 100;
 export const PRODUCT_IMAGE_ALT_MAX_LENGTH = 200;
+export const PRODUCT_IMAGE_UPLOAD_FIELD_NAME = "image";
+export const PRODUCT_IMAGE_MAX_SIZE_BYTES = 5 * 1024 * 1024;
+export const PRODUCT_IMAGE_ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+
+export type ProductImageMimeType = (typeof PRODUCT_IMAGE_ALLOWED_MIME_TYPES)[number];
+
+export function isProductImageMimeType(value: unknown): value is ProductImageMimeType {
+  return (
+    typeof value === "string" &&
+    (PRODUCT_IMAGE_ALLOWED_MIME_TYPES as readonly string[]).includes(value)
+  );
+}

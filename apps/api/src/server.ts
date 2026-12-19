@@ -7,30 +7,34 @@ import { productRepository } from "./repositories/product-repository.js";
 import { sellerApplicationRepository } from "./repositories/seller-application-repository.js";
 
 const app = createApp();
+let server: ReturnType<typeof app.listen> | null = null;
 
-const server = app.listen(env.API_PORT, () => {
-  logger.info("PixelMart API listening", {
-    port: env.API_PORT,
-    environment: env.NODE_ENV,
-  });
-});
-
-void connectDatabase()
-  .then(async () => {
+async function start(): Promise<void> {
+  try {
+    await connectDatabase();
     await Promise.all([
       sellerApplicationRepository.ensureIndexes(),
       categoryRepository.ensureIndexes(),
       productRepository.ensureIndexes(),
     ]);
-  })
-  .catch(() => {
+  } catch {
     logger.warn("API started without a MongoDB connection");
+  }
+
+  server = app.listen(env.API_PORT, () => {
+    logger.info("PixelMart API listening", {
+      port: env.API_PORT,
+      environment: env.NODE_ENV,
+    });
   });
+}
+
+void start();
 
 async function shutdown(signal: NodeJS.Signals): Promise<void> {
   logger.info("Shutdown requested", { signal });
 
-  server.close(() => {
+  server?.close(() => {
     logger.info("HTTP server closed");
   });
 
@@ -42,7 +46,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
 
   try {
     await closeDatabase();
-    server.closeAllConnections?.();
+    server?.closeAllConnections?.();
     clearTimeout(forceExitTimer);
     process.exit(0);
   } catch (error) {

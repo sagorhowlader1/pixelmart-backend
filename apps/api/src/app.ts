@@ -15,6 +15,7 @@ import {
   sellerApplicationsRouter,
 } from "./routes/seller-applications.js";
 import { protectedRouter } from "./routes/protected.js";
+import { uploadsRouter } from "./routes/uploads.js";
 
 export function createApp(): Express {
   const app = express();
@@ -44,6 +45,7 @@ export function createApp(): Express {
   app.use(sellerApplicationsRouter);
   app.use(adminSellerApplicationsRouter);
   app.use(productsRouter);
+  app.use(uploadsRouter);
 
   app.use(notFound);
   app.use(errorHandler);

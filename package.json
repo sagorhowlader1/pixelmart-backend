@@ -21,7 +21,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check:env": "corepack pnpm run build:shared && corepack pnpm --filter @pixelmart/api check:env",
-    "test": "corepack pnpm run build:shared && corepack pnpm --filter @pixelmart/shared test && corepack pnpm --filter @pixelmart/api test"
+    "test": "corepack pnpm run build:shared && corepack pnpm --filter @pixelmart/shared test && corepack pnpm --filter @pixelmart/api test && corepack pnpm --filter @pixelmart/web test"
   },
   "devDependencies": {
     "@eslint/eslintrc": "3.3.7",

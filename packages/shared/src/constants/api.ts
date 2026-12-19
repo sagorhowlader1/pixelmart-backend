@@ -23,6 +23,7 @@ export const API_ROUTES = {
   PRODUCTS: {
     CREATE: "/api/products",
     MINE: "/api/products/mine",
+    UPLOAD_IMAGE: "/api/products/images",
     MINE_BY_ID: "/api/products/mine/:id",
   },
 } as const;
