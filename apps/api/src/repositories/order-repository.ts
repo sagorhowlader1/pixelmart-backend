@@ -84,6 +84,10 @@ export interface OrderRepository {
   findByIdempotencyKey(buyerId: string, idempotencyKeyHash: string): Promise<OrderRecord | null>;
   findByBuyerId(buyerId: string, options?: OrderListOptions): Promise<OrderRecord[]>;
   countByBuyerId(buyerId: string): Promise<number>;
+  findPaidCompletedByBuyerAndProduct(
+    buyerId: string,
+    productId: string,
+  ): Promise<OrderRecord | null>;
   /**
    * Atomically marks a still-payable order PAID/COMPLETED when the stored total and
    * currency match the verified gateway amount. Returns null when the order is missing,
@@ -311,6 +315,33 @@ export function createOrderRepository(
 
     async countByBuyerId(buyerId: string): Promise<number> {
       return orders().countDocuments({ buyerId: toObjectId(buyerId, "Buyer ID") });
+    },
+
+    async findPaidCompletedByBuyerAndProduct(
+      buyerId: string,
+      productId: string,
+    ): Promise<OrderRecord | null> {
+      const buyerObjectId = toObjectId(buyerId, "Buyer ID");
+      const productObjectId = toObjectId(productId, "Product ID");
+      const document = await orders().findOne({
+        buyerId: buyerObjectId,
+        paymentStatus: "PAID",
+        orderStatus: "COMPLETED",
+        "items.productId": productObjectId,
+      });
+      const record = toOrderRecord(document);
+
+      if (
+        !record ||
+        record.buyerId !== buyerId ||
+        record.paymentStatus !== "PAID" ||
+        record.orderStatus !== "COMPLETED" ||
+        !record.items.some((item) => item.productId === productId)
+      ) {
+        return null;
+      }
+
+      return record;
     },
 
     async markPaidIfPayable(

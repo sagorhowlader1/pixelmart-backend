@@ -84,6 +84,7 @@ function fakeOrderRepository(store: FakeStores): OrderRepository {
     countByBuyerId: vi.fn(
       async (ownerId: string) => store.orders.filter((o) => o.buyerId === ownerId).length,
     ),
+    findPaidCompletedByBuyerAndProduct: vi.fn(async () => null),
     markPaidIfPayable: vi.fn(
       async (id: string, transition: { amount: number; currency: string }) => {
         const order = store.orders.find((o) => o.id === id);

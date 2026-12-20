@@ -141,6 +141,7 @@ function fakeOrderRepository(store: FakeOrderStore): OrderRepository {
     countByBuyerId: vi.fn(
       async (ownerId: string) => store.records.filter((r) => r.buyerId === ownerId).length,
     ),
+    findPaidCompletedByBuyerAndProduct: vi.fn(async () => null),
     markPaidIfPayable: vi.fn(async () => null),
     markPaymentFailedIfPayable: vi.fn(async () => null),
   };
@@ -294,6 +295,7 @@ describe("order service checkout", () => {
         }),
         findByBuyerId: vi.fn(async () => [existing]),
         countByBuyerId: vi.fn(async () => 1),
+        findPaidCompletedByBuyerAndProduct: vi.fn(async () => null),
         markPaidIfPayable: vi.fn(async () => null),
         markPaymentFailedIfPayable: vi.fn(async () => null),
       },

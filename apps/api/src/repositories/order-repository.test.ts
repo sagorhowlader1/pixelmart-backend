@@ -205,6 +205,95 @@ describe("order repository", () => {
     });
   });
 
+  it("finds a paid completed order containing the requested product for the buyer", async () => {
+    const orders = fakeOrders();
+    orders.stubs.findOne.mockResolvedValue(
+      storedDocument({
+        buyerId: new ObjectId(buyerId),
+        paymentStatus: "PAID",
+        orderStatus: "COMPLETED",
+      }),
+    );
+    const repository = createOrderRepository({ orders: () => orders.collection });
+
+    const record = await repository.findPaidCompletedByBuyerAndProduct(buyerId, productId);
+
+    expect(record?.id).toBe(orderId);
+    expect(orders.stubs.findOne).toHaveBeenCalledWith({
+      buyerId: new ObjectId(buyerId),
+      paymentStatus: "PAID",
+      orderStatus: "COMPLETED",
+      "items.productId": new ObjectId(productId),
+    });
+  });
+
+  it("rejects an unpaid paid-completed purchase lookup", async () => {
+    const orders = fakeOrders();
+    orders.stubs.findOne.mockResolvedValue(
+      storedDocument({
+        paymentStatus: "UNPAID",
+        orderStatus: "COMPLETED",
+      }),
+    );
+    const repository = createOrderRepository({ orders: () => orders.collection });
+
+    await expect(
+      repository.findPaidCompletedByBuyerAndProduct(buyerId, productId),
+    ).resolves.toBeNull();
+  });
+
+  it("rejects an incomplete paid purchase lookup", async () => {
+    const orders = fakeOrders();
+    orders.stubs.findOne.mockResolvedValue(
+      storedDocument({
+        paymentStatus: "PAID",
+        orderStatus: "PENDING_PAYMENT",
+      }),
+    );
+    const repository = createOrderRepository({ orders: () => orders.collection });
+
+    await expect(
+      repository.findPaidCompletedByBuyerAndProduct(buyerId, productId),
+    ).resolves.toBeNull();
+  });
+
+  it("rejects a paid completed order belonging to another buyer", async () => {
+    const orders = fakeOrders();
+    orders.stubs.findOne.mockResolvedValue(
+      storedDocument({
+        buyerId: new ObjectId(otherBuyerId),
+        paymentStatus: "PAID",
+        orderStatus: "COMPLETED",
+      }),
+    );
+    const repository = createOrderRepository({ orders: () => orders.collection });
+
+    await expect(
+      repository.findPaidCompletedByBuyerAndProduct(buyerId, productId),
+    ).resolves.toBeNull();
+  });
+
+  it("rejects a paid completed order that does not contain the product", async () => {
+    const orders = fakeOrders();
+    orders.stubs.findOne.mockResolvedValue(
+      storedDocument({
+        paymentStatus: "PAID",
+        orderStatus: "COMPLETED",
+        items: [
+          {
+            ...storedDocument().items[0]!,
+            productId: new ObjectId("507f1f77bcf86cd799439099"),
+          },
+        ],
+      }),
+    );
+    const repository = createOrderRepository({ orders: () => orders.collection });
+
+    await expect(
+      repository.findPaidCompletedByBuyerAndProduct(buyerId, productId),
+    ).resolves.toBeNull();
+  });
+
   it("atomically marks paid only a payable order with matching total and currency", async () => {
     const orders = fakeOrders();
     const repository = createOrderRepository({ orders: () => orders.collection });

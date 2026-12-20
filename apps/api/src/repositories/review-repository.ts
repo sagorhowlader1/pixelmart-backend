@@ -1,0 +1,430 @@
+import {
+  REVIEW_RATING_MAX,
+  REVIEW_RATING_MIN,
+  isReviewStatus,
+  type ReviewStatus,
+} from "@pixelmart/shared";
+import { MongoServerError, ObjectId, type Collection, type Filter, type Sort } from "mongodb";
+
+import { ApiError } from "../common/api-error.js";
+import { getCollection } from "../db/collections.js";
+import type { ReviewDocument } from "../types/review-documents.js";
+
+const REVIEW_COLLECTION = "reviews";
+
+export interface ReviewRecord {
+  id: string;
+  buyerId: string;
+  productId: string;
+  sellerId: string;
+  rating: number;
+  comment: string;
+  status: ReviewStatus;
+  createdAt: Date;
+  updatedAt: Date;
+  moderationReason: string | null;
+  moderatedBy: string | null;
+  moderatedAt: Date | null;
+}
+
+export interface ReviewCreateRecord {
+  buyerId: string;
+  productId: string;
+  sellerId: string;
+  rating: number;
+  comment: string;
+}
+
+export interface ReviewUpdateRecord {
+  rating: number;
+  comment: string;
+}
+
+export interface ReviewModerationRecord {
+  reason: string;
+  moderatedBy: string;
+  moderatedAt?: Date;
+}
+
+export interface ReviewListOptions {
+  skip?: number;
+  limit?: number;
+  rating?: number;
+  status?: ReviewStatus;
+  productId?: string;
+}
+
+export interface ReviewListResult {
+  reviews: ReviewRecord[];
+  total: number;
+  averageRating: number | null;
+}
+
+export interface ReviewRepositoryDependencies {
+  reviews?: () => Collection<ReviewDocument>;
+}
+
+export interface ReviewRepository {
+  ensureIndexes(): Promise<void>;
+  create(data: ReviewCreateRecord): Promise<ReviewRecord>;
+  findById(id: string): Promise<ReviewRecord | null>;
+  findByBuyerAndProduct(buyerId: string, productId: string): Promise<ReviewRecord | null>;
+  updateByBuyerId(
+    id: string,
+    buyerId: string,
+    data: ReviewUpdateRecord,
+  ): Promise<ReviewRecord | null>;
+  deleteByBuyerId(id: string, buyerId: string): Promise<boolean>;
+  listByBuyerId(buyerId: string, options?: ReviewListOptions): Promise<ReviewListResult>;
+  countByBuyerId(buyerId: string): Promise<number>;
+  listActiveByProduct(productId: string, options?: ReviewListOptions): Promise<ReviewListResult>;
+  listBySeller(sellerId: string, options?: ReviewListOptions): Promise<ReviewListResult>;
+  listAll(options?: ReviewListOptions): Promise<ReviewListResult>;
+  removeByAdmin(
+    id: string,
+    moderatedBy: string,
+    data: ReviewModerationRecord,
+  ): Promise<ReviewRecord | null>;
+}
+
+function toObjectId(id: string, label: string): ObjectId {
+  if (!ObjectId.isValid(id) || new ObjectId(id).toHexString() !== id.toLowerCase()) {
+    throw new ApiError(400, "INVALID_ID", `${label} is not a valid MongoDB ObjectId.`);
+  }
+  return new ObjectId(id);
+}
+
+function isDuplicateKeyError(error: unknown): boolean {
+  return error instanceof MongoServerError && error.code === 11000;
+}
+
+function invalidStoredDocument(): never {
+  throw new ApiError(500, "INVALID_REVIEW", "Stored review data is invalid.");
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+function toReviewRecord(document: ReviewDocument | null): ReviewRecord | null {
+  if (!document) {
+    return null;
+  }
+
+  if (
+    !(document._id instanceof ObjectId) ||
+    !(document.buyerId instanceof ObjectId) ||
+    !(document.productId instanceof ObjectId) ||
+    !(document.sellerId instanceof ObjectId) ||
+    !Number.isInteger(document.rating) ||
+    document.rating < REVIEW_RATING_MIN ||
+    document.rating > REVIEW_RATING_MAX ||
+    !isNonEmptyString(document.comment) ||
+    !isReviewStatus(document.status) ||
+    !(document.createdAt instanceof Date) ||
+    !(document.updatedAt instanceof Date) ||
+    !(
+      document.moderationReason === null ||
+      document.moderationReason === undefined ||
+      isNonEmptyString(document.moderationReason)
+    ) ||
+    !(
+      document.moderatedBy === null ||
+      document.moderatedBy === undefined ||
+      document.moderatedBy instanceof ObjectId
+    ) ||
+    !(
+      document.moderatedAt === null ||
+      document.moderatedAt === undefined ||
+      document.moderatedAt instanceof Date
+    )
+  ) {
+    invalidStoredDocument();
+  }
+
+  return {
+    id: document._id.toHexString(),
+    buyerId: document.buyerId.toHexString(),
+    productId: document.productId.toHexString(),
+    sellerId: document.sellerId.toHexString(),
+    rating: document.rating,
+    comment: document.comment,
+    status: document.status,
+    createdAt: document.createdAt,
+    updatedAt: document.updatedAt,
+    moderationReason: document.moderationReason ?? null,
+    moderatedBy: document.moderatedBy?.toHexString() ?? null,
+    moderatedAt: document.moderatedAt ?? null,
+  };
+}
+
+function normalizeListOptions(options: ReviewListOptions = {}): {
+  skip: number;
+  limit: number;
+  rating?: number;
+  status?: ReviewStatus;
+  productId?: string;
+} {
+  const skip = Math.max(0, Math.trunc(options.skip ?? 0));
+  const limit = Math.max(1, Math.trunc(options.limit ?? 12));
+
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new ApiError(400, "VALIDATION_ERROR", "Limit must be an integer between 1 and 100.");
+  }
+
+  if (
+    options.rating !== undefined &&
+    (!Number.isInteger(options.rating) ||
+      options.rating < REVIEW_RATING_MIN ||
+      options.rating > REVIEW_RATING_MAX)
+  ) {
+    throw new ApiError(400, "VALIDATION_ERROR", "Rating filter is invalid.");
+  }
+
+  if (options.status !== undefined && !isReviewStatus(options.status)) {
+    throw new ApiError(400, "VALIDATION_ERROR", "Review status is invalid.");
+  }
+
+  return {
+    skip,
+    limit,
+    ...(options.rating !== undefined ? { rating: options.rating } : {}),
+    ...(options.status !== undefined ? { status: options.status } : {}),
+    ...(options.productId ? { productId: options.productId } : {}),
+  };
+}
+
+export function createReviewRepository(
+  dependencies: ReviewRepositoryDependencies = {},
+): ReviewRepository {
+  const reviews = dependencies.reviews ?? (() => getCollection<ReviewDocument>(REVIEW_COLLECTION));
+
+  async function list(
+    filter: Filter<ReviewDocument>,
+    options: ReviewListOptions = {},
+  ): Promise<ReviewListResult> {
+    const normalized = normalizeListOptions(options);
+    const finalFilter: Filter<ReviewDocument> = { ...filter };
+
+    if (normalized.rating !== undefined) {
+      finalFilter.rating = normalized.rating;
+    }
+    if (normalized.status !== undefined) {
+      finalFilter.status = normalized.status;
+    }
+    if (normalized.productId !== undefined) {
+      finalFilter.productId = toObjectId(normalized.productId, "Product ID");
+    }
+
+    const sort: Sort = { createdAt: -1, _id: -1 };
+    const [documents, total, average] = await Promise.all([
+      reviews()
+        .find(finalFilter)
+        .sort(sort)
+        .skip(normalized.skip)
+        .limit(normalized.limit)
+        .toArray(),
+      reviews().countDocuments(finalFilter),
+      reviews()
+        .aggregate<{ _id: null; averageRating: number }>([
+          { $match: finalFilter },
+          { $group: { _id: null, averageRating: { $avg: "$rating" } } },
+        ])
+        .limit(1)
+        .next(),
+    ]);
+
+    return {
+      reviews: documents.map((document) => toReviewRecord(document) as ReviewRecord),
+      total,
+      averageRating:
+        average && Number.isFinite(average.averageRating)
+          ? Math.round(average.averageRating * 100) / 100
+          : null,
+    };
+  }
+
+  return {
+    async ensureIndexes(): Promise<void> {
+      await reviews().createIndexes([
+        {
+          key: { buyerId: 1, productId: 1 },
+          name: "review_buyer_product_unique",
+          unique: true,
+        },
+        {
+          key: { productId: 1, status: 1, createdAt: -1, _id: -1 },
+          name: "review_product_status_created_at",
+        },
+        {
+          key: { sellerId: 1, productId: 1, rating: 1, createdAt: -1 },
+          name: "review_seller_product_rating_created_at",
+        },
+        {
+          key: { status: 1, createdAt: -1, _id: -1 },
+          name: "review_status_created_at",
+        },
+        {
+          key: { buyerId: 1, createdAt: -1, _id: -1 },
+          name: "review_buyer_created_at",
+        },
+      ]);
+    },
+
+    async create(data: ReviewCreateRecord): Promise<ReviewRecord> {
+      const now = new Date();
+      const document: ReviewDocument = {
+        _id: new ObjectId(),
+        buyerId: toObjectId(data.buyerId, "Buyer ID"),
+        productId: toObjectId(data.productId, "Product ID"),
+        sellerId: toObjectId(data.sellerId, "Seller ID"),
+        rating: data.rating,
+        comment: data.comment,
+        status: "ACTIVE",
+        createdAt: now,
+        updatedAt: now,
+        moderationReason: null,
+        moderatedBy: null,
+        moderatedAt: null,
+      };
+
+      try {
+        await reviews().insertOne(document);
+      } catch (error) {
+        if (isDuplicateKeyError(error)) {
+          throw new ApiError(
+            409,
+            "REVIEW_ALREADY_EXISTS",
+            "You have already reviewed this product.",
+          );
+        }
+        throw error;
+      }
+
+      const record = toReviewRecord(document);
+      if (!record) {
+        invalidStoredDocument();
+      }
+      return record;
+    },
+
+    async findById(id: string): Promise<ReviewRecord | null> {
+      const document = await reviews().findOne({ _id: toObjectId(id, "Review ID") });
+      return toReviewRecord(document);
+    },
+
+    async findByBuyerAndProduct(buyerId: string, productId: string): Promise<ReviewRecord | null> {
+      const document = await reviews().findOne({
+        buyerId: toObjectId(buyerId, "Buyer ID"),
+        productId: toObjectId(productId, "Product ID"),
+      });
+      return toReviewRecord(document);
+    },
+
+    async updateByBuyerId(
+      id: string,
+      buyerId: string,
+      data: ReviewUpdateRecord,
+    ): Promise<ReviewRecord | null> {
+      const now = new Date();
+      const document = await reviews().findOneAndUpdate(
+        {
+          _id: toObjectId(id, "Review ID"),
+          buyerId: toObjectId(buyerId, "Buyer ID"),
+          status: "ACTIVE",
+        },
+        {
+          $set: {
+            rating: data.rating,
+            comment: data.comment,
+            updatedAt: now,
+          },
+        },
+        { returnDocument: "after" },
+      );
+
+      return toReviewRecord(document);
+    },
+
+    async deleteByBuyerId(id: string, buyerId: string): Promise<boolean> {
+      const result = await reviews().deleteOne({
+        _id: toObjectId(id, "Review ID"),
+        buyerId: toObjectId(buyerId, "Buyer ID"),
+      });
+      return result.deletedCount === 1;
+    },
+
+    async listByBuyerId(
+      buyerId: string,
+      options: ReviewListOptions = {},
+    ): Promise<ReviewListResult> {
+      return list(
+        {
+          buyerId: toObjectId(buyerId, "Buyer ID"),
+        },
+        options,
+      );
+    },
+
+    async countByBuyerId(buyerId: string): Promise<number> {
+      return reviews().countDocuments({
+        buyerId: toObjectId(buyerId, "Buyer ID"),
+      });
+    },
+
+    async listActiveByProduct(
+      productId: string,
+      options: ReviewListOptions = {},
+    ): Promise<ReviewListResult> {
+      return list(
+        {
+          productId: toObjectId(productId, "Product ID"),
+          status: "ACTIVE",
+        },
+        options,
+      );
+    },
+
+    async listBySeller(
+      sellerId: string,
+      options: ReviewListOptions = {},
+    ): Promise<ReviewListResult> {
+      return list(
+        {
+          sellerId: toObjectId(sellerId, "Seller ID"),
+        },
+        options,
+      );
+    },
+
+    async listAll(options: ReviewListOptions = {}): Promise<ReviewListResult> {
+      return list({}, options);
+    },
+
+    async removeByAdmin(
+      id: string,
+      moderatedBy: string,
+      data: ReviewModerationRecord,
+    ): Promise<ReviewRecord | null> {
+      const now = data.moderatedAt ?? new Date();
+      const document = await reviews().findOneAndUpdate(
+        {
+          _id: toObjectId(id, "Review ID"),
+          status: "ACTIVE",
+        },
+        {
+          $set: {
+            status: "REMOVED",
+            moderationReason: data.reason,
+            moderatedBy: toObjectId(moderatedBy, "Moderator ID"),
+            moderatedAt: now,
+            updatedAt: now,
+          },
+        },
+        { returnDocument: "after" },
+      );
+
+      return toReviewRecord(document);
+    },
+  };
+}

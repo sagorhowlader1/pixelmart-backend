@@ -124,6 +124,7 @@ function fakeOrderRepository(): OrderRepository & { records: OrderRecord[] } {
     countByBuyerId: vi.fn(
       async (ownerId: string) => records.filter((r) => r.buyerId === ownerId).length,
     ),
+    findPaidCompletedByBuyerAndProduct: vi.fn(async () => null),
     markPaidIfPayable: vi.fn(async () => null),
     markPaymentFailedIfPayable: vi.fn(async () => null),
   };

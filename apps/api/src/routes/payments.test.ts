@@ -165,6 +165,7 @@ function createDefaultApp(
     findByIdempotencyKey: vi.fn(async () => null),
     findByBuyerId: vi.fn(async () => orders),
     countByBuyerId: vi.fn(async () => orders.length),
+    findPaidCompletedByBuyerAndProduct: vi.fn(async () => null),
     markPaidIfPayable: vi.fn(
       async (id: string, transition: { amount: number; currency: string }) => {
         const order = orders.find((o) => o.id === id);
@@ -345,6 +346,7 @@ describe("payment routes", () => {
           findByIdempotencyKey: vi.fn(async () => null),
           findByBuyerId: vi.fn(async () => []),
           countByBuyerId: vi.fn(async () => 0),
+          findPaidCompletedByBuyerAndProduct: vi.fn(async () => null),
           markPaidIfPayable: vi.fn(async () => null),
           markPaymentFailedIfPayable: vi.fn(async () => null),
         },
