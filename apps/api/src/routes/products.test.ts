@@ -4,6 +4,7 @@ import {
   type CategoryView,
   type ProductStatus,
   type ProductView,
+  type PublicProductSummary,
 } from "@pixelmart/shared";
 import express from "express";
 import request from "supertest";
@@ -18,6 +19,7 @@ import type {
   ProductRecord,
   ProductRepository,
   ProductUpdateRecord,
+  PublicProductListOptions,
 } from "../repositories/product-repository.js";
 import { createProductService, type ProductService } from "../services/product-service.js";
 import { createProductsRouter } from "./products.js";
@@ -77,6 +79,23 @@ function productView(overrides: Partial<ProductView> = {}): ProductView {
   };
 }
 
+function publicProductSummary(overrides: Partial<PublicProductSummary> = {}): PublicProductSummary {
+  return {
+    id: productId,
+    categoryId,
+    name: "Pro Creator Bundle",
+    slug: "pro-creator-bundle",
+    shortDescription: "A compact description.",
+    thumbnail: { url: "https://i.ibb.co/example/thumb.png" },
+    regularPrice: 49,
+    discountPrice: 39,
+    tags: ["bundle"],
+    fileType: "ZIP",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
 function productRecord(overrides: Partial<ProductRecord> = {}): ProductRecord {
   return {
     id: productId,
@@ -106,6 +125,8 @@ function productRecord(overrides: Partial<ProductRecord> = {}): ProductRecord {
     fileSize: 1024,
     status: "PENDING_REVIEW",
     rejectionReason: null,
+    reviewedBy: null,
+    reviewedAt: null,
     createdAt: new Date("2026-01-01T00:00:00.000Z"),
     updatedAt: new Date("2026-01-01T00:00:00.000Z"),
     ...overrides,
@@ -126,6 +147,13 @@ function serviceStub(overrides: Partial<ProductService> = {}): ProductService {
         hasNextPage: false,
         hasPreviousPage: false,
       },
+    })),
+    listPublic: vi.fn(async () => ({
+      products: [publicProductSummary()],
+      total: 1,
+      page: 1,
+      limit: 12,
+      totalPages: 1,
     })),
     update: vi.fn(async () => productView({ name: "Updated Bundle" })),
     archive: vi.fn(async () => productView({ status: "ARCHIVED" })),
@@ -185,6 +213,42 @@ function realServiceHarness(
 
       return [stored];
     }),
+    findByStatus: vi.fn(async (status: ProductStatus, listOptions: ProductListOptions = {}) => {
+      if (!stored || stored.status !== status) {
+        return [];
+      }
+      if (listOptions.status !== undefined && stored.status !== listOptions.status) {
+        return [];
+      }
+
+      return [stored];
+    }),
+    findPublic: vi.fn(async (listOptions: PublicProductListOptions = {}) => {
+      if (!stored || stored.status !== "PUBLISHED") {
+        return [];
+      }
+      if (listOptions.categoryId !== undefined && stored.categoryId !== listOptions.categoryId) {
+        return [];
+      }
+      if (listOptions.minPrice !== undefined && stored.regularPrice < listOptions.minPrice) {
+        return [];
+      }
+      if (listOptions.maxPrice !== undefined && stored.regularPrice > listOptions.maxPrice) {
+        return [];
+      }
+      const search = listOptions.search?.trim().toLowerCase();
+      if (
+        search &&
+        ![stored.name, stored.shortDescription, stored.fullDescription].some((value) =>
+          value.toLowerCase().includes(search),
+        )
+      ) {
+        return [];
+      }
+
+      return [stored];
+    }),
+    countPublic: vi.fn(async () => (stored && stored.status === "PUBLISHED" ? 1 : 0)),
     updateBySellerId: vi.fn(async (id: string, ownerId: string, data: ProductUpdateRecord) => {
       if (!stored || stored.id !== id || stored.sellerId !== ownerId) {
         return null;
@@ -193,6 +257,25 @@ function realServiceHarness(
       stored = { ...stored, ...data, updatedAt } as ProductRecord;
       return stored;
     }),
+    reviewById: vi.fn(
+      async (
+        id: string,
+        expectedStatus: ProductStatus,
+        data: {
+          status: ProductStatus;
+          rejectionReason: string | null;
+          reviewedBy: string;
+          reviewedAt: Date;
+        },
+      ) => {
+        if (!stored || stored.id !== id || stored.status !== expectedStatus) {
+          return null;
+        }
+
+        stored = { ...stored, ...data, updatedAt } as ProductRecord;
+        return stored;
+      },
+    ),
     archiveBySellerId: vi.fn(async (id: string, ownerId: string) => {
       if (!stored || stored.id !== id || stored.sellerId !== ownerId) {
         return null;
@@ -206,6 +289,13 @@ function realServiceHarness(
         return 0;
       }
       if (status !== undefined && stored.status !== status) {
+        return 0;
+      }
+
+      return 1;
+    }),
+    countByStatus: vi.fn(async (status: ProductStatus) => {
+      if (!stored || stored.status !== status) {
         return 0;
       }
 
@@ -349,6 +439,120 @@ describe("product routes", () => {
       expect(response.status).toBe(403);
       expect(response.body.error.code).toBe("ACCOUNT_BLOCKED");
       expect(service.list).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("public catalog", () => {
+    const publicListUrl = API_ROUTES.PRODUCTS.LIST;
+
+    it("lists only published products publicly with safe fields and pagination metadata", async () => {
+      const harness = realServiceHarness({
+        existing: productRecord({
+          status: "PUBLISHED",
+          createdAt: new Date("2026-01-05T00:00:00.000Z"),
+        }),
+      });
+
+      const response = await request(createTestApp(harness.service)).get(
+        `${publicListUrl}?search=%20%20bundle%20%20&categoryId=${categoryId}&minPrice=10&maxPrice=50&sort=price-asc&page=1&limit=12`,
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data).toEqual({
+        products: [publicProductSummary({ createdAt: "2026-01-05T00:00:00.000Z" })],
+        total: 1,
+        page: 1,
+        limit: 12,
+        totalPages: 1,
+      });
+      expect(harness.repository.findPublic).toHaveBeenCalledWith({
+        search: "bundle",
+        categoryId,
+        minPrice: 10,
+        maxPrice: 50,
+        sort: "price-asc",
+        skip: 0,
+        limit: 12,
+      });
+      expect(harness.repository.countPublic).toHaveBeenCalledWith({
+        search: "bundle",
+        categoryId,
+        minPrice: 10,
+        maxPrice: 50,
+      });
+
+      const serialized = JSON.stringify(response.body);
+      expect(serialized).not.toContain(sellerId);
+      expect(serialized).not.toContain("private/products");
+      expect(serialized).not.toContain("secret-bundle");
+      expect(serialized).not.toContain("thumb-1");
+      expect(serialized).not.toContain("storageKey");
+      expect(serialized).not.toContain("digitalFile");
+      expect(response.body.data.products[0]).not.toHaveProperty("sellerId");
+      expect(response.body.data.products[0]).not.toHaveProperty("digitalFile");
+      expect(response.body.data.products[0]).not.toHaveProperty("status");
+    });
+
+    it.each(["DRAFT", "PENDING_REVIEW", "REJECTED", "ARCHIVED"] as const)(
+      "hides %s products from the public catalog",
+      async (status) => {
+        const harness = realServiceHarness({ existing: productRecord({ status }) });
+
+        const response = await request(createTestApp(harness.service)).get(publicListUrl);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data).toEqual({
+          products: [],
+          total: 0,
+          page: 1,
+          limit: 12,
+          totalPages: 0,
+        });
+      },
+    );
+
+    it("does not require authentication and applies default query values", async () => {
+      const service = serviceStub();
+
+      const response = await request(createTestApp(service)).get(publicListUrl);
+
+      expect(response.status).toBe(200);
+      expect(service.listPublic).toHaveBeenCalledWith(
+        expect.objectContaining({ sort: "newest", page: 1, limit: 12 }),
+      );
+    });
+
+    it("validates public query parameters and rejects privileged filters", async () => {
+      const service = serviceStub();
+      const app = createTestApp(service);
+      const invalidQueries = [
+        "page=0",
+        "page=abc",
+        "page=1.5",
+        "page=1&page=2",
+        "limit=0",
+        "limit=101",
+        "sort=popular",
+        "categoryId=bad-id",
+        "minPrice=-1",
+        "minPrice=abc",
+        "maxPrice=Infinity",
+        "minPrice=50&maxPrice=10",
+        `search=${"x".repeat(101)}`,
+        "search=a&search=b",
+        "status=PUBLISHED",
+        `sellerId=${sellerId}`,
+      ];
+
+      for (const query of invalidQueries) {
+        const response = await request(app).get(`${publicListUrl}?${query}`);
+
+        expect(response.status).toBe(400);
+        expect(response.body.error.code).toBe("VALIDATION_ERROR");
+      }
+
+      expect(service.listPublic).not.toHaveBeenCalled();
     });
   });
 

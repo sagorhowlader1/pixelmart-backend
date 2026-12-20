@@ -60,6 +60,38 @@ describe("environment schema", () => {
     expect(empty.success).toBe(true);
   });
 
+  it("accepts configured Stripe values and trims them", () => {
+    const result = environmentSchema.safeParse({
+      ...validEnvironment,
+      STRIPE_SECRET_KEY: "  sk_test_example  ",
+      STRIPE_WEBHOOK_SECRET: "whsec_example",
+      STRIPE_CURRENCY: " bdt ",
+    });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.STRIPE_SECRET_KEY).toBe("sk_test_example");
+      expect(result.data.STRIPE_WEBHOOK_SECRET).toBe("whsec_example");
+      expect(result.data.STRIPE_CURRENCY).toBe("bdt");
+    }
+  });
+
+  it("treats empty Stripe values as unset", () => {
+    const result = environmentSchema.safeParse({
+      ...validEnvironment,
+      STRIPE_SECRET_KEY: "  ",
+      STRIPE_WEBHOOK_SECRET: "",
+      STRIPE_CURRENCY: "",
+    });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.STRIPE_SECRET_KEY).toBeUndefined();
+      expect(result.data.STRIPE_WEBHOOK_SECRET).toBeUndefined();
+      expect(result.data.STRIPE_CURRENCY).toBeUndefined();
+    }
+  });
+
   it("still rejects invalid required environment configuration", () => {
     const result = environmentSchema.safeParse({
       ...validEnvironment,

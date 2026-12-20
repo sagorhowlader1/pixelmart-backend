@@ -59,6 +59,15 @@ const adminBootstrapSchema = z.object({
 const integrationEnvironmentSchema = z.object({
   /** Server-side only. Never expose this key to client bundles, props, or logs. */
   IMGBB_API_KEY: optionalNonEmptyString,
+  /**
+   * Server-side Stripe credentials. Never expose to client bundles, props, or logs.
+   * `STRIPE_SECRET_KEY` starts a Checkout Session; `STRIPE_WEBHOOK_SECRET` verifies
+   * webhook signatures. `STRIPE_CURRENCY` must match the order currency or payment
+   * initiation fails safely.
+   */
+  STRIPE_SECRET_KEY: optionalNonEmptyString,
+  STRIPE_WEBHOOK_SECRET: optionalNonEmptyString,
+  STRIPE_CURRENCY: optionalNonEmptyString,
 });
 
 export const environmentSchema = baseEnvironmentSchema

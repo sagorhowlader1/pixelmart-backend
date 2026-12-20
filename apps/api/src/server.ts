@@ -2,6 +2,9 @@ import { createApp } from "./app.js";
 import { logger } from "./common/logger.js";
 import { env } from "./config/env.js";
 import { closeDatabase, connectDatabase } from "./db/client.js";
+import { cartRepository } from "./repositories/cart-repository.js";
+import { orderRepository } from "./repositories/order-repository.js";
+import { paymentRepository } from "./repositories/payment-repository.js";
 import { categoryRepository } from "./repositories/category-repository.js";
 import { productRepository } from "./repositories/product-repository.js";
 import { sellerApplicationRepository } from "./repositories/seller-application-repository.js";
@@ -16,6 +19,9 @@ async function start(): Promise<void> {
       sellerApplicationRepository.ensureIndexes(),
       categoryRepository.ensureIndexes(),
       productRepository.ensureIndexes(),
+      cartRepository.ensureIndexes(),
+      orderRepository.ensureIndexes(),
+      paymentRepository.ensureIndexes(),
     ]);
   } catch {
     logger.warn("API started without a MongoDB connection");

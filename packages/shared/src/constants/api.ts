@@ -20,11 +20,32 @@ export const API_ROUTES = {
     ADMIN_APPROVE: "/api/admin/seller-applications/:id/approve",
     ADMIN_REJECT: "/api/admin/seller-applications/:id/reject",
   },
+  CART: {
+    BASE: "/api/cart",
+    ITEMS: "/api/cart/items",
+    ITEM_BY_PRODUCT_ID: "/api/cart/items/:productId",
+  },
+  ORDERS: {
+    BASE: "/api/orders",
+    CHECKOUT: "/api/orders/checkout",
+    BY_ID: "/api/orders/:id",
+    PAYMENT_INITIATE: "/api/orders/:id/payments/initiate",
+  },
+  PAYMENTS: {
+    STRIPE_WEBHOOK: "/api/payments/stripe/webhook",
+  },
   PRODUCTS: {
+    LIST: "/api/products",
     CREATE: "/api/products",
     MINE: "/api/products/mine",
     UPLOAD_IMAGE: "/api/products/images",
     MINE_BY_ID: "/api/products/mine/:id",
+  },
+  ADMIN_PRODUCTS: {
+    LIST: "/api/admin/products",
+    BY_ID: "/api/admin/products/:id",
+    APPROVE: "/api/admin/products/:id/approve",
+    REJECT: "/api/admin/products/:id/reject",
   },
 } as const;
 

@@ -25,6 +25,8 @@ export interface ProductDocument extends Document {
   fileSize: number;
   status: ProductStatus;
   rejectionReason?: string | null;
+  reviewedBy?: ObjectId | null;
+  reviewedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }

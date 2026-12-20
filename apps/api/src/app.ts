@@ -9,6 +9,10 @@ import { requestLogger } from "./common/request-logger.js";
 import { corsOptions } from "./config/cors.js";
 import { getConnectionState } from "./db/client.js";
 import { adminCategoriesRouter, categoriesRouter } from "./routes/categories.js";
+import { adminProductsRouter } from "./routes/admin-products.js";
+import { cartRouter } from "./routes/cart.js";
+import { ordersRouter } from "./routes/orders.js";
+import { paymentsRouter } from "./routes/payments.js";
 import { productsRouter } from "./routes/products.js";
 import {
   adminSellerApplicationsRouter,
@@ -22,8 +26,11 @@ export function createApp(): Express {
 
   app.disable("x-powered-by");
   app.use(cors(corsOptions));
-  app.use(express.json({ limit: "1mb" }));
   app.use(requestLogger);
+  // Mounted before the JSON body parser so the Stripe webhook route can verify
+  // signatures against the exact raw request body; initiation parses JSON itself.
+  app.use(paymentsRouter);
+  app.use(express.json({ limit: "1mb" }));
 
   app.get(API_ROUTES.HEALTH, (_request: Request, response: Response) => {
     const payload: HealthResponse = {
@@ -45,6 +52,9 @@ export function createApp(): Express {
   app.use(sellerApplicationsRouter);
   app.use(adminSellerApplicationsRouter);
   app.use(productsRouter);
+  app.use(adminProductsRouter);
+  app.use(cartRouter);
+  app.use(ordersRouter);
   app.use(uploadsRouter);
 
   app.use(notFound);

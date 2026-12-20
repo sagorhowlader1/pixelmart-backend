@@ -5,12 +5,18 @@ import {
   productCreateSchema,
   productSlugSchema,
   productUpdateSchema,
+  publicProductQuerySchema,
   toCategorySlug,
   type AuthenticatedUser,
   type ProductCreateInput,
   type ProductStatus,
   type ProductUpdateInput,
   type ProductView,
+  type PublicProductListQuery,
+  type PublicProductListResult,
+  type PublicProductSummary,
+  type PublicProductThumbnail,
+  type ProductImageMetadata,
 } from "@pixelmart/shared";
 
 import { ApiError } from "../common/api-error.js";
@@ -20,6 +26,7 @@ import type {
   ProductRepository,
   ProductSortOrder,
   ProductUpdateRecord,
+  PublicProductFilter,
 } from "../repositories/product-repository.js";
 
 export const DEFAULT_PRODUCT_PAGE = 1;
@@ -53,6 +60,7 @@ export interface ProductService {
   create(seller: AuthenticatedUser, input: ProductCreateInput): Promise<ProductView>;
   getById(seller: AuthenticatedUser, id: string): Promise<ProductView>;
   list(seller: AuthenticatedUser, query?: ProductListQuery): Promise<ProductListResult>;
+  listPublic(query?: PublicProductListQuery): Promise<PublicProductListResult>;
   update(seller: AuthenticatedUser, id: string, input: ProductUpdateInput): Promise<ProductView>;
   archive(seller: AuthenticatedUser, id: string): Promise<ProductView>;
 }
@@ -122,7 +130,7 @@ async function assertActiveCategory(
   }
 }
 
-function toProductView(record: ProductRecord): ProductView {
+export function toProductView(record: ProductRecord): ProductView {
   const digitalFile: ProductView["digitalFile"] = {};
 
   if (record.digitalFile.originalName !== undefined) {
@@ -155,6 +163,40 @@ function toProductView(record: ProductRecord): ProductView {
     rejectionReason: record.rejectionReason,
     createdAt: record.createdAt.toISOString(),
     updatedAt: record.updatedAt.toISOString(),
+  };
+}
+
+/** Strips internal image storage identifiers while keeping safe display metadata. */
+export function toPublicThumbnail(thumbnail: ProductImageMetadata): PublicProductThumbnail {
+  const safeThumbnail: PublicProductThumbnail = { url: thumbnail.url };
+  const alt = thumbnail.alt?.trim();
+  if (alt) {
+    safeThumbnail.alt = alt;
+  }
+  if (thumbnail.width !== undefined) {
+    safeThumbnail.width = thumbnail.width;
+  }
+  if (thumbnail.height !== undefined) {
+    safeThumbnail.height = thumbnail.height;
+  }
+
+  return safeThumbnail;
+}
+
+/** Maps a stored product to a safe public catalog summary without seller or file internals. */
+export function toPublicProductSummary(record: ProductRecord): PublicProductSummary {
+  return {
+    id: record.id,
+    categoryId: record.categoryId,
+    name: record.name,
+    slug: record.slug,
+    shortDescription: record.shortDescription,
+    thumbnail: toPublicThumbnail(record.thumbnail),
+    regularPrice: record.regularPrice,
+    discountPrice: record.discountPrice,
+    tags: record.tags,
+    fileType: record.fileType,
+    createdAt: record.createdAt.toISOString(),
   };
 }
 
@@ -318,6 +360,34 @@ export function createProductService(dependencies: ProductServiceDependencies): 
           hasNextPage: page < totalPages,
           hasPreviousPage: page > 1,
         },
+      };
+    },
+
+    async listPublic(query) {
+      const parsed = publicProductQuerySchema.parse(query ?? {});
+      const filter: PublicProductFilter = {
+        ...(parsed.search !== undefined ? { search: parsed.search } : {}),
+        ...(parsed.categoryId !== undefined ? { categoryId: parsed.categoryId } : {}),
+        ...(parsed.minPrice !== undefined ? { minPrice: parsed.minPrice } : {}),
+        ...(parsed.maxPrice !== undefined ? { maxPrice: parsed.maxPrice } : {}),
+      };
+
+      const [records, total] = await Promise.all([
+        repository.findPublic({
+          ...filter,
+          sort: parsed.sort,
+          skip: (parsed.page - 1) * parsed.limit,
+          limit: parsed.limit,
+        }),
+        repository.countPublic(filter),
+      ]);
+
+      return {
+        products: records.map(toPublicProductSummary),
+        total,
+        page: parsed.page,
+        limit: parsed.limit,
+        totalPages: Math.ceil(total / parsed.limit),
       };
     },
 

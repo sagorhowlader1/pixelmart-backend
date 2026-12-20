@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vitest";
 
-import { NEW_PRODUCT_STATUS, PRODUCT_STATUSES, isProductStatus } from "../constants/product.js";
-import { isValidProductPricePair, productCreateSchema, productUpdateSchema } from "./product.js";
+import {
+  NEW_PRODUCT_STATUS,
+  PRODUCT_STATUSES,
+  PUBLIC_PRODUCT_SORTS,
+  isProductStatus,
+  isPublicProductSort,
+} from "../constants/product.js";
+import {
+  isValidProductPricePair,
+  productCreateSchema,
+  productRejectSchema,
+  productUpdateSchema,
+  publicProductQuerySchema,
+} from "./product.js";
 
 const categoryId = "507f1f77bcf86cd799439011";
 
@@ -283,5 +295,139 @@ describe("productUpdateSchema", () => {
     expect(isValidProductPricePair(100, 80)).toBe(true);
     expect(isValidProductPricePair(100, null)).toBe(true);
     expect(isValidProductPricePair(0, 10)).toBe(false);
+  });
+});
+
+describe("publicProductQuerySchema", () => {
+  it("applies catalog defaults when the query is empty", () => {
+    expect(publicProductQuerySchema.parse({})).toEqual({
+      search: undefined,
+      categoryId: undefined,
+      minPrice: undefined,
+      maxPrice: undefined,
+      sort: "newest",
+      page: 1,
+      limit: 12,
+    });
+  });
+
+  it("parses and normalizes query string values", () => {
+    const parsed = publicProductQuerySchema.parse({
+      search: "  creator bundle  ",
+      categoryId: ` ${categoryId} `,
+      minPrice: "10.5",
+      maxPrice: "50",
+      sort: "price-desc",
+      page: "2",
+      limit: "24",
+    });
+
+    expect(parsed).toEqual({
+      search: "creator bundle",
+      categoryId,
+      minPrice: 10.5,
+      maxPrice: 50,
+      sort: "price-desc",
+      page: 2,
+      limit: 24,
+    });
+  });
+
+  it("treats blank query values as omitted and accepts already-parsed numeric values", () => {
+    expect(
+      publicProductQuerySchema.parse({
+        search: "   ",
+        categoryId: "",
+        minPrice: "",
+        maxPrice: "  ",
+        sort: "",
+        page: "",
+        limit: "",
+      }),
+    ).toEqual({
+      search: undefined,
+      categoryId: undefined,
+      minPrice: undefined,
+      maxPrice: undefined,
+      sort: "newest",
+      page: 1,
+      limit: 12,
+    });
+
+    expect(
+      publicProductQuerySchema.parse({
+        minPrice: 0,
+        maxPrice: 20,
+        page: 3,
+        limit: 5,
+      }),
+    ).toMatchObject({ minPrice: 0, maxPrice: 20, page: 3, limit: 5 });
+  });
+
+  it.each(PUBLIC_PRODUCT_SORTS)("accepts the public sort option %s", (sort) => {
+    expect(publicProductQuerySchema.parse({ sort }).sort).toBe(sort);
+    expect(isPublicProductSort(sort)).toBe(true);
+  });
+
+  it("rejects unknown or unsupported sort options", () => {
+    expect(isPublicProductSort("popular")).toBe(false);
+    expect(publicProductQuerySchema.safeParse({ sort: "popular" }).success).toBe(false);
+  });
+
+  it.each([
+    { categoryId: "not-an-object-id" },
+    { categoryId: "507f1f77bcf86cd79943901" },
+    { minPrice: "-1" },
+    { minPrice: "abc" },
+    { minPrice: "1e3" },
+    { minPrice: Number.NaN },
+    { maxPrice: "Infinity" },
+    { minPrice: "50", maxPrice: "10" },
+    { page: "0" },
+    { page: "-1" },
+    { page: "1.5" },
+    { page: "abc" },
+    { page: 0 },
+    { page: 1.5 },
+    { limit: "0" },
+    { limit: "101" },
+    { limit: "2.5" },
+    { limit: 101 },
+    { search: "x".repeat(101) },
+    { search: ["bundle", "templates"] },
+    { categoryId: [categoryId] },
+  ])("rejects invalid query parameter: %j", (query) => {
+    expect(publicProductQuerySchema.safeParse(query).success).toBe(false);
+  });
+
+  it("rejects client-supplied status, seller, and unknown query parameters", () => {
+    for (const extra of [
+      { status: "PUBLISHED" },
+      { sellerId: "507f1f77bcf86cd799439012" },
+      { archived: "false" },
+    ]) {
+      expect(publicProductQuerySchema.safeParse(extra).success).toBe(false);
+    }
+  });
+});
+
+describe("productRejectSchema", () => {
+  it("accepts and trims a rejection reason", () => {
+    expect(productRejectSchema.parse({ reason: "  Missing license details.  " })).toEqual({
+      reason: "Missing license details.",
+    });
+  });
+
+  it.each(["", "   ", "x".repeat(1001)])("rejects an invalid rejection reason", (reason) => {
+    expect(productRejectSchema.safeParse({ reason }).success).toBe(false);
+  });
+
+  it("rejects client-supplied reviewer fields", () => {
+    expect(
+      productRejectSchema.safeParse({
+        reason: "Missing license details.",
+        reviewerId: "507f1f77bcf86cd799439018",
+      }).success,
+    ).toBe(false);
   });
 });

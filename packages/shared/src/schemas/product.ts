@@ -8,6 +8,7 @@ import {
   PRODUCT_IMAGE_MIME_TYPE_MAX_LENGTH,
   PRODUCT_NAME_MAX_LENGTH,
   PRODUCT_PREVIEW_IMAGES_MAX_COUNT,
+  PRODUCT_REJECTION_REASON_MAX_LENGTH,
   PRODUCT_SHORT_DESCRIPTION_MAX_LENGTH,
   PRODUCT_SLUG_MAX_LENGTH,
   PRODUCT_SLUG_MIN_LENGTH,
@@ -15,6 +16,11 @@ import {
   PRODUCT_STORAGE_KEY_MAX_LENGTH,
   PRODUCT_TAG_MAX_LENGTH,
   PRODUCT_TAGS_MAX_COUNT,
+  PUBLIC_PRODUCT_DEFAULT_LIMIT,
+  PUBLIC_PRODUCT_DEFAULT_PAGE,
+  PUBLIC_PRODUCT_MAX_LIMIT,
+  PUBLIC_PRODUCT_SEARCH_MAX_LENGTH,
+  PUBLIC_PRODUCT_SORTS,
 } from "../constants/product.js";
 
 const OBJECT_ID_PATTERN = /^[a-fA-F0-9]{24}$/;
@@ -205,7 +211,128 @@ export const productUpdateSchema = z
     path: [],
   });
 
+/** Admin rejection payload. Reviewer identity is derived from the authenticated request. */
+export const productRejectSchema = z
+  .object({
+    reason: z
+      .string()
+      .trim()
+      .min(1, "Enter a rejection reason.")
+      .max(
+        PRODUCT_REJECTION_REASON_MAX_LENGTH,
+        `Rejection reason must be ${PRODUCT_REJECTION_REASON_MAX_LENGTH} characters or fewer.`,
+      ),
+  })
+  .strict();
+
+/** Empty query values such as `?search=` are treated as omitted. */
+function emptyQueryStringToUndefined(value: unknown): unknown {
+  return typeof value === "string" && value.trim() === "" ? undefined : value;
+}
+
+const optionalQueryText = (label: string, maxLength: number) =>
+  z.preprocess(
+    emptyQueryStringToUndefined,
+    z
+      .string()
+      .trim()
+      .max(maxLength, `${label} must be ${maxLength} characters or fewer.`)
+      .optional(),
+  );
+
+const optionalQueryCategoryId = z.preprocess(
+  emptyQueryStringToUndefined,
+  z.string().trim().regex(OBJECT_ID_PATTERN, "Category must be a valid category ID.").optional(),
+);
+
+const optionalQueryPrice = (label: string) =>
+  z.preprocess(
+    emptyQueryStringToUndefined,
+    z
+      .union([
+        z.number(),
+        z
+          .string()
+          .trim()
+          .regex(/^\d+(?:\.\d+)?$/, `${label} must be a non-negative number.`)
+          .transform((value) => Number(value)),
+      ])
+      .refine(
+        (value) => Number.isFinite(value) && value >= 0,
+        `${label} must be a non-negative number.`,
+      )
+      .optional(),
+  );
+
+const optionalQueryPositiveInteger = (label: string, max?: number) =>
+  z.preprocess(
+    emptyQueryStringToUndefined,
+    z
+      .union([
+        z.number(),
+        z
+          .string()
+          .trim()
+          .regex(/^\d+$/, `${label} must be a positive integer.`)
+          .transform((value) => Number(value)),
+      ])
+      .refine(
+        (value) => Number.isInteger(value) && value >= 1,
+        `${label} must be a positive integer.`,
+      )
+      .refine((value) => max === undefined || value <= max, `${label} must be at most ${max}.`)
+      .optional(),
+  );
+
+const optionalQuerySort = z.preprocess(
+  emptyQueryStringToUndefined,
+  z.enum(PUBLIC_PRODUCT_SORTS).optional(),
+);
+
+/**
+ * Public catalog query parameters. Unknown keys (including status and sellerId) are rejected
+ * so clients cannot request non-published products or scope results to a seller.
+ */
+export const publicProductQuerySchema = z
+  .object({
+    search: optionalQueryText("Search", PUBLIC_PRODUCT_SEARCH_MAX_LENGTH),
+    categoryId: optionalQueryCategoryId,
+    minPrice: optionalQueryPrice("Minimum price"),
+    maxPrice: optionalQueryPrice("Maximum price"),
+    sort: optionalQuerySort,
+    page: optionalQueryPositiveInteger("Page"),
+    limit: optionalQueryPositiveInteger("Limit", PUBLIC_PRODUCT_MAX_LIMIT),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (
+      data.minPrice !== undefined &&
+      data.maxPrice !== undefined &&
+      data.maxPrice < data.minPrice
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["maxPrice"],
+        message: "Maximum price must be greater than or equal to minimum price.",
+      });
+    }
+  })
+  .transform((data) => ({
+    search: data.search,
+    categoryId: data.categoryId,
+    minPrice: data.minPrice,
+    maxPrice: data.maxPrice,
+    sort: data.sort ?? "newest",
+    page: data.page ?? PUBLIC_PRODUCT_DEFAULT_PAGE,
+    limit: data.limit ?? PUBLIC_PRODUCT_DEFAULT_LIMIT,
+  }));
+
+export type PublicProductQueryInput = z.input<typeof publicProductQuerySchema>;
+export type PublicProductQueryData = z.output<typeof publicProductQuerySchema>;
+
 export type ProductCreateInput = z.input<typeof productCreateSchema>;
 export type ProductCreateData = z.output<typeof productCreateSchema>;
 export type ProductUpdateInput = z.input<typeof productUpdateSchema>;
 export type ProductUpdateData = z.output<typeof productUpdateSchema>;
+export type ProductRejectInput = z.input<typeof productRejectSchema>;
+export type ProductRejectData = z.output<typeof productRejectSchema>;

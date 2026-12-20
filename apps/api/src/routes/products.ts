@@ -3,6 +3,7 @@ import {
   isProductStatus,
   productCreateSchema,
   productUpdateSchema,
+  publicProductQuerySchema,
   type ApiSuccessPayload,
   type AuthenticatedUser,
   type ProductStatus,
@@ -139,6 +140,14 @@ export function createProductsRouter(dependencies: ProductsRouterDependencies = 
   const router = Router();
   const verifyAccessToken = dependencies.verifyToken ?? verifyToken;
   const service = dependencies.service ?? defaultService();
+
+  // Public catalog browsing. No authentication is required; query parameters are validated by
+  // the shared schema, which also rejects server-owned filters such as status and sellerId.
+  router.get(API_ROUTES.PRODUCTS.LIST, async (request: Request, response: Response) => {
+    const query = publicProductQuerySchema.parse(request.query);
+    const result = await service.listPublic(query);
+    send(response, result);
+  });
 
   router.post(
     API_ROUTES.PRODUCTS.CREATE,

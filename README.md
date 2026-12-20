@@ -12,7 +12,7 @@ Catalog workflows, orders, payments, AI recommendations, and dashboards are inte
 - **Shared package:** Roles, auth contracts, validation schemas, constants, types, and utilities
 - **Tooling:** pnpm workspaces, ESLint, Prettier, Vitest, Supertest
 
-No ODM, Stripe, SSLCommerz, email verification, or forgot-password flow is used.
+No ODM, email verification, or forgot-password flow is used. Payments use Stripe Checkout with signed webhooks (server-only Stripe configuration).
 
 ## Folder structure overview
 

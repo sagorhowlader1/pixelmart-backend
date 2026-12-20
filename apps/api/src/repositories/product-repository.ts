@@ -3,6 +3,7 @@ import {
   type ProductDigitalFileMetadata,
   type ProductImageMetadata,
   type ProductStatus,
+  type PublicProductSort,
 } from "@pixelmart/shared";
 import { MongoServerError, ObjectId, type Collection, type Filter } from "mongodb";
 
@@ -33,6 +34,8 @@ export interface ProductRecord {
   fileSize: number;
   status: ProductStatus;
   rejectionReason: string | null;
+  reviewedBy: string | null;
+  reviewedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -81,6 +84,26 @@ export interface ProductListOptions {
   sort?: ProductSortOrder;
 }
 
+export interface ProductReviewUpdateRecord {
+  status: ProductStatus;
+  rejectionReason: string | null;
+  reviewedBy: string;
+  reviewedAt: Date;
+}
+
+export interface PublicProductFilter {
+  search?: string;
+  categoryId?: string;
+  minPrice?: number;
+  maxPrice?: number;
+}
+
+export interface PublicProductListOptions extends PublicProductFilter {
+  skip?: number;
+  limit?: number;
+  sort?: PublicProductSort;
+}
+
 export interface ProductRepositoryDependencies {
   /** Lazy accessor keeps collection lookup out of module import time. */
   products?: () => Collection<ProductDocument>;
@@ -92,13 +115,22 @@ export interface ProductRepository {
   findById(id: string): Promise<ProductRecord | null>;
   findByIdAndSellerId(id: string, sellerId: string): Promise<ProductRecord | null>;
   findBySellerId(sellerId: string, options?: ProductListOptions): Promise<ProductRecord[]>;
+  findByStatus(status: ProductStatus, options?: ProductListOptions): Promise<ProductRecord[]>;
+  findPublic(options?: PublicProductListOptions): Promise<ProductRecord[]>;
+  countPublic(filter?: PublicProductFilter): Promise<number>;
   updateBySellerId(
     id: string,
     sellerId: string,
     data: ProductUpdateRecord,
   ): Promise<ProductRecord | null>;
+  reviewById(
+    id: string,
+    expectedStatus: ProductStatus,
+    data: ProductReviewUpdateRecord,
+  ): Promise<ProductRecord | null>;
   archiveBySellerId(id: string, sellerId: string): Promise<ProductRecord | null>;
   countBySellerId(sellerId: string, status?: ProductStatus): Promise<number>;
+  countByStatus(status: ProductStatus): Promise<number>;
   slugExists(slug: string, excludeId?: string): Promise<boolean>;
 }
 
@@ -158,6 +190,8 @@ function toProductRecord(document: ProductDocument | null): ProductRecord | null
     fileSize: document.fileSize,
     status: document.status,
     rejectionReason: document.rejectionReason ?? null,
+    reviewedBy: document.reviewedBy?.toHexString() ?? null,
+    reviewedAt: document.reviewedAt ?? null,
     createdAt: document.createdAt,
     updatedAt: document.updatedAt,
   };
@@ -166,6 +200,76 @@ function toProductRecord(document: ProductDocument | null): ProductRecord | null
 function assertStatusOption(status: ProductStatus | undefined): void {
   if (status !== undefined && !isProductStatus(status)) {
     throw new ApiError(400, "VALIDATION_ERROR", "Invalid product status filter.");
+  }
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Public catalog visibility is always enforced server-side. Archived products are excluded by
+ * requiring the PUBLISHED status; client input can only narrow results with safe filters.
+ */
+function buildPublicFilter(filter: PublicProductFilter = {}): Filter<ProductDocument> {
+  const query: Filter<ProductDocument> = { status: "PUBLISHED" };
+
+  if (filter.categoryId !== undefined) {
+    query.categoryId = toObjectId(filter.categoryId, "Category ID");
+  }
+
+  if (filter.minPrice !== undefined) {
+    if (!Number.isFinite(filter.minPrice) || filter.minPrice < 0) {
+      throw new ApiError(400, "VALIDATION_ERROR", "Minimum price must be a non-negative number.");
+    }
+  }
+
+  if (filter.maxPrice !== undefined) {
+    if (!Number.isFinite(filter.maxPrice) || filter.maxPrice < 0) {
+      throw new ApiError(400, "VALIDATION_ERROR", "Maximum price must be a non-negative number.");
+    }
+  }
+
+  if (
+    filter.minPrice !== undefined &&
+    filter.maxPrice !== undefined &&
+    filter.maxPrice < filter.minPrice
+  ) {
+    throw new ApiError(
+      400,
+      "VALIDATION_ERROR",
+      "Maximum price must be greater than or equal to minimum price.",
+    );
+  }
+
+  if (filter.minPrice !== undefined || filter.maxPrice !== undefined) {
+    query.regularPrice = {
+      ...(filter.minPrice !== undefined ? { $gte: filter.minPrice } : {}),
+      ...(filter.maxPrice !== undefined ? { $lte: filter.maxPrice } : {}),
+    };
+  }
+
+  const search = filter.search?.trim();
+  if (search) {
+    const pattern = new RegExp(escapeRegExp(search), "i");
+    query.$or = [{ name: pattern }, { shortDescription: pattern }, { fullDescription: pattern }];
+  }
+
+  return query;
+}
+
+function publicSortSpec(sort: PublicProductSort = "newest"): Record<string, 1 | -1> {
+  switch (sort) {
+    case "newest":
+      return { createdAt: -1, _id: -1 };
+    case "oldest":
+      return { createdAt: 1, _id: 1 };
+    case "price-asc":
+      return { regularPrice: 1, createdAt: -1, _id: -1 };
+    case "price-desc":
+      return { regularPrice: -1, createdAt: -1, _id: -1 };
+    default:
+      throw new ApiError(400, "VALIDATION_ERROR", "Invalid product sort option.");
   }
 }
 
@@ -191,6 +295,14 @@ export function createProductRepository(
           name: "product_category_status_created_at",
         },
         { key: { status: 1, createdAt: -1 }, name: "product_status_created_at" },
+        {
+          key: { status: 1, regularPrice: 1, createdAt: -1 },
+          name: "product_status_price_asc",
+        },
+        {
+          key: { status: 1, regularPrice: -1, createdAt: -1 },
+          name: "product_status_price_desc",
+        },
       ]);
     },
 
@@ -214,6 +326,8 @@ export function createProductRepository(
         fileSize: data.fileSize,
         status: data.status,
         rejectionReason: data.rejectionReason ?? null,
+        reviewedBy: null,
+        reviewedAt: null,
         createdAt: now,
         updatedAt: now,
       };
@@ -268,6 +382,48 @@ export function createProductRepository(
 
       const documents = await cursor.toArray();
       return documents.map((document) => toProductRecord(document) as ProductRecord);
+    },
+
+    async findByStatus(
+      status: ProductStatus,
+      options: ProductListOptions = {},
+    ): Promise<ProductRecord[]> {
+      assertStatusOption(status);
+      let cursor = products()
+        .find({ status })
+        .sort({ createdAt: options.sort === "oldest" ? 1 : -1 });
+
+      if (options.skip !== undefined) {
+        cursor = cursor.skip(options.skip);
+      }
+
+      if (options.limit !== undefined) {
+        cursor = cursor.limit(options.limit);
+      }
+
+      const documents = await cursor.toArray();
+      return documents.map((document) => toProductRecord(document) as ProductRecord);
+    },
+
+    async findPublic(options: PublicProductListOptions = {}): Promise<ProductRecord[]> {
+      const filter = buildPublicFilter(options);
+      const sort = publicSortSpec(options.sort);
+      let cursor = products().find(filter).sort(sort);
+
+      if (options.skip !== undefined) {
+        cursor = cursor.skip(options.skip);
+      }
+
+      if (options.limit !== undefined) {
+        cursor = cursor.limit(options.limit);
+      }
+
+      const documents = await cursor.toArray();
+      return documents.map((document) => toProductRecord(document) as ProductRecord);
+    },
+
+    async countPublic(filter: PublicProductFilter = {}): Promise<number> {
+      return products().countDocuments(buildPublicFilter(filter));
     },
 
     async updateBySellerId(
@@ -343,6 +499,32 @@ export function createProductRepository(
       }
     },
 
+    async reviewById(
+      id: string,
+      expectedStatus: ProductStatus,
+      data: ProductReviewUpdateRecord,
+    ): Promise<ProductRecord | null> {
+      assertStatusOption(expectedStatus);
+      const document = await products().findOneAndUpdate(
+        {
+          _id: toObjectId(id, "Product ID"),
+          status: expectedStatus,
+        },
+        {
+          $set: {
+            status: data.status,
+            rejectionReason: data.rejectionReason,
+            reviewedBy: toObjectId(data.reviewedBy, "Reviewer ID"),
+            reviewedAt: data.reviewedAt,
+            updatedAt: new Date(),
+          },
+        },
+        { returnDocument: "after" },
+      );
+
+      return document ? toProductRecord(document) : null;
+    },
+
     async archiveBySellerId(id: string, sellerId: string): Promise<ProductRecord | null> {
       const document = await products().findOneAndUpdate(
         {
@@ -364,6 +546,11 @@ export function createProductRepository(
       };
 
       return products().countDocuments(filter);
+    },
+
+    async countByStatus(status: ProductStatus): Promise<number> {
+      assertStatusOption(status);
+      return products().countDocuments({ status });
     },
 
     async slugExists(slug: string, excludeId?: string): Promise<boolean> {

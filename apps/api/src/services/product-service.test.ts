@@ -2,7 +2,9 @@ import {
   type AuthenticatedUser,
   type CategoryView,
   type ProductCreateInput,
+  type ProductStatus,
   type ProductUpdateInput,
+  type PublicProductListQuery,
 } from "@pixelmart/shared";
 import { describe, expect, it, vi } from "vitest";
 import { ZodError } from "zod";
@@ -15,7 +17,7 @@ import type {
   ProductRepository,
   ProductUpdateRecord,
 } from "../repositories/product-repository.js";
-import { createProductService } from "./product-service.js";
+import { createProductService, toPublicProductSummary } from "./product-service.js";
 
 const sellerId = "507f1f77bcf86cd799439012";
 const otherSellerId = "507f1f77bcf86cd799439013";
@@ -88,6 +90,8 @@ function makeRecord(overrides: Partial<ProductRecord> = {}): ProductRecord {
     fileSize: 1024,
     status: "PUBLISHED",
     rejectionReason: null,
+    reviewedBy: null,
+    reviewedAt: null,
     createdAt: now,
     updatedAt: now,
     ...overrides,
@@ -154,6 +158,9 @@ function fakeRepository(overrides: Partial<ProductRepository> = {}): ProductRepo
     findById: vi.fn(async () => makeRecord()),
     findByIdAndSellerId: vi.fn(async () => makeRecord()),
     findBySellerId: vi.fn(async () => [makeRecord()]),
+    findByStatus: vi.fn(async () => [makeRecord()]),
+    findPublic: vi.fn(async () => [makeRecord()]),
+    countPublic: vi.fn(async () => 1),
     updateBySellerId: vi.fn(async (_id: string, _sellerId: string, data: ProductUpdateRecord) => {
       const existing = makeRecord();
       return {
@@ -162,6 +169,7 @@ function fakeRepository(overrides: Partial<ProductRepository> = {}): ProductRepo
         updatedAt: new Date("2026-01-02T00:00:00.000Z"),
       } as ProductRecord;
     }),
+    reviewById: vi.fn(async (_id: string, _expectedStatus: ProductStatus) => makeRecord()),
     archiveBySellerId: vi.fn(async () =>
       makeRecord({
         status: "ARCHIVED",
@@ -169,6 +177,7 @@ function fakeRepository(overrides: Partial<ProductRepository> = {}): ProductRepo
       }),
     ),
     countBySellerId: vi.fn(async () => 1),
+    countByStatus: vi.fn(async () => 1),
     slugExists: vi.fn(async () => false),
     ...overrides,
   };
@@ -390,6 +399,137 @@ describe("product service", () => {
       code: "VALIDATION_ERROR",
     });
     expect(repository.findBySellerId).not.toHaveBeenCalled();
+  });
+
+  it("lists public products with safe summaries and pagination metadata", async () => {
+    const repository = fakeRepository({
+      findPublic: vi.fn(async () => [makeRecord()]),
+      countPublic: vi.fn(async () => 25),
+    });
+    const service = createProductService({
+      repository,
+      categoryRepository: fakeCategoryRepository(),
+    });
+
+    const result = await service.listPublic({
+      search: "  creator bundle  ",
+      categoryId,
+      minPrice: 10,
+      maxPrice: 60,
+      sort: "price-desc",
+      page: 2,
+      limit: 10,
+    });
+
+    expect(repository.findPublic).toHaveBeenCalledWith({
+      search: "creator bundle",
+      categoryId,
+      minPrice: 10,
+      maxPrice: 60,
+      sort: "price-desc",
+      skip: 10,
+      limit: 10,
+    });
+    expect(repository.countPublic).toHaveBeenCalledWith({
+      search: "creator bundle",
+      categoryId,
+      minPrice: 10,
+      maxPrice: 60,
+    });
+    expect(result).toEqual({
+      products: [
+        {
+          id: productId,
+          categoryId,
+          name: "Pro Creator Bundle",
+          slug: "pro-creator-bundle",
+          shortDescription: "A compact description.",
+          thumbnail: { url: "https://i.ibb.co/example/thumb.png" },
+          regularPrice: 49,
+          discountPrice: 39,
+          tags: ["bundle"],
+          fileType: "ZIP",
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+      total: 25,
+      page: 2,
+      limit: 10,
+      totalPages: 3,
+    });
+
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain(sellerId);
+    expect(serialized).not.toContain("private/products");
+    expect(serialized).not.toContain("secret-bundle");
+    expect(serialized).not.toContain("thumb-1");
+    expect(serialized).not.toContain("digitalFile");
+    expect(serialized).not.toContain("storageKey");
+    expect(serialized).not.toContain('"status"');
+  });
+
+  it("uses default public catalog pagination and sorts newest first", async () => {
+    const repository = fakeRepository({
+      findPublic: vi.fn(async () => []),
+      countPublic: vi.fn(async () => 0),
+    });
+    const service = createProductService({
+      repository,
+      categoryRepository: fakeCategoryRepository(),
+    });
+
+    const result = await service.listPublic();
+
+    expect(repository.findPublic).toHaveBeenCalledWith({ sort: "newest", skip: 0, limit: 12 });
+    expect(repository.countPublic).toHaveBeenCalledWith({});
+    expect(result).toEqual({ products: [], total: 0, page: 1, limit: 12, totalPages: 0 });
+  });
+
+  it("keeps safe public thumbnail metadata while stripping storage identifiers", () => {
+    const summary = toPublicProductSummary(
+      makeRecord({
+        thumbnail: {
+          url: "https://i.ibb.co/example/thumb.png",
+          storageKey: "secret/thumb-key",
+          mimeType: "image/png",
+          size: 1024,
+          width: 800,
+          height: 600,
+          alt: "  Bundle preview  ",
+        },
+      }),
+    );
+
+    expect(summary.thumbnail).toEqual({
+      url: "https://i.ibb.co/example/thumb.png",
+      alt: "Bundle preview",
+      width: 800,
+      height: 600,
+    });
+    expect(JSON.stringify(summary)).not.toContain("secret/thumb-key");
+  });
+
+  it("rejects invalid public catalog queries before querying", async () => {
+    const repository = fakeRepository();
+    const service = createProductService({
+      repository,
+      categoryRepository: fakeCategoryRepository(),
+    });
+    const invalidQueries: PublicProductListQuery[] = [
+      { categoryId: "bad-id" },
+      { minPrice: 50, maxPrice: 10 },
+      { sort: "popular" as unknown as "newest" },
+      { page: 0 },
+      { limit: 101 },
+      { status: "PUBLISHED" } as unknown as PublicProductListQuery,
+    ];
+
+    for (const query of invalidQueries) {
+      await expect(service.listPublic(query)).rejects.toBeInstanceOf(ZodError);
+    }
+
+    expect(repository.findPublic).not.toHaveBeenCalled();
+    expect(repository.countPublic).not.toHaveBeenCalled();
   });
 
   it("updates a product and resets previously reviewed status to PENDING_REVIEW", async () => {

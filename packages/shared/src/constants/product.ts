@@ -40,6 +40,28 @@ export const PRODUCT_IMAGE_ALT_MAX_LENGTH = 200;
 export const PRODUCT_IMAGE_UPLOAD_FIELD_NAME = "image";
 export const PRODUCT_IMAGE_MAX_SIZE_BYTES = 5 * 1024 * 1024;
 export const PRODUCT_IMAGE_ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+export const PRODUCT_REJECTION_REASON_MAX_LENGTH = 1000;
+
+/** Public catalog sort options. Values are validated by the shared query schema. */
+export const PUBLIC_PRODUCT_SORTS = ["newest", "oldest", "price-asc", "price-desc"] as const;
+
+export type PublicProductSort = (typeof PUBLIC_PRODUCT_SORTS)[number];
+
+export const PUBLIC_PRODUCT_SORT_LABELS: Record<PublicProductSort, string> = {
+  newest: "Newest first",
+  oldest: "Oldest first",
+  "price-asc": "Price: low to high",
+  "price-desc": "Price: high to low",
+};
+
+export const PUBLIC_PRODUCT_SEARCH_MAX_LENGTH = 100;
+export const PUBLIC_PRODUCT_DEFAULT_PAGE = 1;
+export const PUBLIC_PRODUCT_DEFAULT_LIMIT = 12;
+export const PUBLIC_PRODUCT_MAX_LIMIT = 100;
+
+export function isPublicProductSort(value: unknown): value is PublicProductSort {
+  return typeof value === "string" && (PUBLIC_PRODUCT_SORTS as readonly string[]).includes(value);
+}
 
 export type ProductImageMimeType = (typeof PRODUCT_IMAGE_ALLOWED_MIME_TYPES)[number];
 

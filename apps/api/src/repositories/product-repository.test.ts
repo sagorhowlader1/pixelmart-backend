@@ -336,7 +336,179 @@ describe("product repository", () => {
     expect(products.stubs.find).not.toHaveBeenCalled();
   });
 
-  it("creates indexes for slug, seller, category, status, and created date", async () => {
+  it("lists and counts products by moderation status", async () => {
+    const products = fakeProducts();
+    const stored = document();
+    products.cursor.toArray.mockResolvedValue([stored]);
+    products.stubs.countDocuments.mockResolvedValue(7);
+    const repository = createProductRepository({ products: () => products.collection });
+
+    const results = await repository.findByStatus("PENDING_REVIEW", {
+      skip: 10,
+      limit: 5,
+      sort: "newest",
+    });
+
+    expect(products.stubs.find).toHaveBeenCalledWith({ status: "PENDING_REVIEW" });
+    expect(products.cursor.sort).toHaveBeenCalledWith({ createdAt: -1 });
+    expect(products.cursor.skip).toHaveBeenCalledWith(10);
+    expect(products.cursor.limit).toHaveBeenCalledWith(5);
+    expect(results).toHaveLength(1);
+    await expect(repository.countByStatus("PENDING_REVIEW")).resolves.toBe(7);
+    expect(products.stubs.countDocuments).toHaveBeenCalledWith({ status: "PENDING_REVIEW" });
+  });
+
+  it("reviews a product atomically only from the expected status", async () => {
+    const products = fakeProducts();
+    const stored = document({ status: "PUBLISHED" });
+    products.stubs.findOneAndUpdate.mockResolvedValue(stored);
+    const repository = createProductRepository({ products: () => products.collection });
+    const reviewedAt = new Date("2026-01-03T00:00:00.000Z");
+    const reviewerId = "507f1f77bcf86cd799439018";
+
+    const updated = await repository.reviewById(stored._id.toHexString(), "PENDING_REVIEW", {
+      status: "PUBLISHED",
+      rejectionReason: null,
+      reviewedBy: reviewerId,
+      reviewedAt,
+    });
+
+    expect(updated?.status).toBe("PUBLISHED");
+    expect(products.stubs.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: stored._id, status: "PENDING_REVIEW" },
+      {
+        $set: expect.objectContaining({
+          status: "PUBLISHED",
+          rejectionReason: null,
+          reviewedBy: new ObjectId(reviewerId),
+          reviewedAt,
+        }),
+      },
+      { returnDocument: "after" },
+    );
+
+    products.stubs.findOneAndUpdate.mockResolvedValue(null);
+    await expect(
+      repository.reviewById(stored._id.toHexString(), "PENDING_REVIEW", {
+        status: "REJECTED",
+        rejectionReason: "Not eligible.",
+        reviewedBy: reviewerId,
+        reviewedAt,
+      }),
+    ).resolves.toBeNull();
+  });
+
+  it("lists and counts public products with search, filters, sort, and pagination", async () => {
+    const products = fakeProducts();
+    const stored = document({ status: "PUBLISHED" });
+    products.cursor.toArray.mockResolvedValue([stored]);
+    const repository = createProductRepository({ products: () => products.collection });
+
+    const results = await repository.findPublic({
+      search: "100% (bundle)",
+      categoryId,
+      minPrice: 10,
+      maxPrice: 50,
+      sort: "price-asc",
+      skip: 12,
+      limit: 12,
+    });
+
+    expect(products.stubs.find).toHaveBeenCalledWith({
+      status: "PUBLISHED",
+      categoryId: new ObjectId(categoryId),
+      regularPrice: { $gte: 10, $lte: 50 },
+      $or: [
+        { name: expect.any(RegExp) },
+        { shortDescription: expect.any(RegExp) },
+        { fullDescription: expect.any(RegExp) },
+      ],
+    });
+    const filter = products.stubs.find.mock.calls[0]?.[0] as {
+      $or: [{ name: RegExp }, { shortDescription: RegExp }, { fullDescription: RegExp }];
+    };
+    expect(filter.$or[0].name.source).toBe("100% \\(bundle\\)");
+    expect(filter.$or[0].name.flags).toBe("i");
+    expect(filter.$or[1].shortDescription.source).toBe("100% \\(bundle\\)");
+    expect(filter.$or[2].fullDescription.source).toBe("100% \\(bundle\\)");
+    expect(products.cursor.sort).toHaveBeenCalledWith({
+      regularPrice: 1,
+      createdAt: -1,
+      _id: -1,
+    });
+    expect(products.cursor.skip).toHaveBeenCalledWith(12);
+    expect(products.cursor.limit).toHaveBeenCalledWith(12);
+    expect(results).toHaveLength(1);
+    expect(results[0]?.status).toBe("PUBLISHED");
+
+    products.stubs.countDocuments.mockResolvedValue(4);
+    await expect(
+      repository.countPublic({ categoryId, minPrice: 10, search: "  bundle  " }),
+    ).resolves.toBe(4);
+    expect(products.stubs.countDocuments).toHaveBeenCalledWith({
+      status: "PUBLISHED",
+      categoryId: new ObjectId(categoryId),
+      regularPrice: { $gte: 10 },
+      $or: [
+        { name: expect.any(RegExp) },
+        { shortDescription: expect.any(RegExp) },
+        { fullDescription: expect.any(RegExp) },
+      ],
+    });
+  });
+
+  it.each([
+    ["newest", { createdAt: -1, _id: -1 }],
+    ["oldest", { createdAt: 1, _id: 1 }],
+    ["price-asc", { regularPrice: 1, createdAt: -1, _id: -1 }],
+    ["price-desc", { regularPrice: -1, createdAt: -1, _id: -1 }],
+  ] as const)("applies the public sort option %s", async (sort, expectedSort) => {
+    const products = fakeProducts();
+    const repository = createProductRepository({ products: () => products.collection });
+
+    await repository.findPublic({ sort });
+
+    expect(products.stubs.find).toHaveBeenCalledWith({ status: "PUBLISHED" });
+    expect(products.cursor.sort).toHaveBeenCalledWith(expectedSort);
+  });
+
+  it("omits empty public filters and rejects invalid filters before querying", async () => {
+    const products = fakeProducts();
+    products.stubs.countDocuments.mockResolvedValue(0);
+    const repository = createProductRepository({ products: () => products.collection });
+
+    await repository.findPublic({ search: "   " });
+    expect(products.stubs.find).toHaveBeenCalledWith({ status: "PUBLISHED" });
+    await expect(repository.countPublic({})).resolves.toBe(0);
+    expect(products.stubs.countDocuments).toHaveBeenCalledWith({ status: "PUBLISHED" });
+
+    products.stubs.find.mockClear();
+    products.stubs.countDocuments.mockClear();
+
+    await expect(repository.findPublic({ categoryId: "bad-id" })).rejects.toMatchObject({
+      statusCode: 400,
+      code: "INVALID_ID",
+    });
+    await expect(
+      repository.findPublic({ sort: "popular" as unknown as "newest" }),
+    ).rejects.toMatchObject({ statusCode: 400, code: "VALIDATION_ERROR" });
+    await expect(repository.findPublic({ minPrice: -1 })).rejects.toMatchObject({
+      statusCode: 400,
+      code: "VALIDATION_ERROR",
+    });
+    await expect(repository.findPublic({ minPrice: 50, maxPrice: 10 })).rejects.toMatchObject({
+      statusCode: 400,
+      code: "VALIDATION_ERROR",
+    });
+    await expect(repository.countPublic({ maxPrice: Number.NaN })).rejects.toMatchObject({
+      statusCode: 400,
+      code: "VALIDATION_ERROR",
+    });
+    expect(products.stubs.find).not.toHaveBeenCalled();
+    expect(products.stubs.countDocuments).not.toHaveBeenCalled();
+  });
+
+  it("creates indexes for slug, seller, category, status, created date, and public price sorting", async () => {
     const products = fakeProducts();
     const repository = createProductRepository({ products: () => products.collection });
 
@@ -364,6 +536,14 @@ describe("product repository", () => {
         expect.objectContaining({
           key: { status: 1, createdAt: -1 },
           name: "product_status_created_at",
+        }),
+        expect.objectContaining({
+          key: { status: 1, regularPrice: 1, createdAt: -1 },
+          name: "product_status_price_asc",
+        }),
+        expect.objectContaining({
+          key: { status: 1, regularPrice: -1, createdAt: -1 },
+          name: "product_status_price_desc",
         }),
       ]),
     );
