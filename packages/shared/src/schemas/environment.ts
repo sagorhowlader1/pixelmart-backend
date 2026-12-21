@@ -73,6 +73,17 @@ const integrationEnvironmentSchema = z.object({
 export const environmentSchema = baseEnvironmentSchema
   .extend(authEnvironmentSchema.shape)
   .extend(adminBootstrapSchema.shape)
-  .extend(integrationEnvironmentSchema.shape);
+  .extend(integrationEnvironmentSchema.shape)
+  .superRefine((environment, context) => {
+    // Stripe stays optional as a pair, but Checkout must never be enabled without
+    // the secret needed to verify its webhooks (empty values are already unset).
+    if (environment.STRIPE_SECRET_KEY && !environment.STRIPE_WEBHOOK_SECRET) {
+      context.addIssue({
+        code: "custom",
+        path: ["STRIPE_WEBHOOK_SECRET"],
+        message: "STRIPE_WEBHOOK_SECRET is required when STRIPE_SECRET_KEY is provided.",
+      });
+    }
+  });
 
 export type Environment = z.infer<typeof environmentSchema>;

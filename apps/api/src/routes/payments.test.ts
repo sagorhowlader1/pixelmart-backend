@@ -372,6 +372,23 @@ describe("payment routes", () => {
     expect(response.body.error.code).toBe("PAYMENT_NOT_CONFIGURED");
   });
 
+  it("rejects webhooks without a webhook secret while Checkout stays configured", async () => {
+    const gw = gateway();
+    const { app, orders } = createDefaultApp({
+      gateway: gw,
+      config: config({ webhookSecret: null }),
+    });
+
+    const initiation = await initiate(app);
+    expect(initiation.status).toBe(201);
+
+    const response = await postWebhook(app, webhookEvent());
+    expect(response.status).toBe(503);
+    expect(response.body.error.code).toBe("PAYMENT_NOT_CONFIGURED");
+    expect(orders[0]?.paymentStatus).toBe("UNPAID");
+    expect(gw.constructWebhookEvent).not.toHaveBeenCalled();
+  });
+
   it("marks paid from a signature-verified webhook using the exact raw body", async () => {
     const gw = gateway();
     const { app, orders } = createDefaultApp({ gateway: gw });

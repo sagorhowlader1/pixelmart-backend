@@ -92,6 +92,73 @@ describe("environment schema", () => {
     }
   });
 
+  it("accepts when both Stripe keys are absent", () => {
+    const result = environmentSchema.safeParse(validEnvironment);
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.STRIPE_SECRET_KEY).toBeUndefined();
+      expect(result.data.STRIPE_WEBHOOK_SECRET).toBeUndefined();
+    }
+  });
+
+  it("accepts when both Stripe keys are present", () => {
+    const result = environmentSchema.safeParse({
+      ...validEnvironment,
+      STRIPE_SECRET_KEY: "sk_test_example",
+      STRIPE_WEBHOOK_SECRET: "whsec_example",
+    });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.STRIPE_SECRET_KEY).toBe("sk_test_example");
+      expect(result.data.STRIPE_WEBHOOK_SECRET).toBe("whsec_example");
+    }
+  });
+
+  it("rejects a Stripe secret key without a webhook secret", () => {
+    const result = environmentSchema.safeParse({
+      ...validEnvironment,
+      STRIPE_SECRET_KEY: "sk_test_example",
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      const issue = result.error.issues.find(
+        (candidate) => candidate.path[0] === "STRIPE_WEBHOOK_SECRET",
+      );
+      expect(issue).toBeDefined();
+      expect(issue?.message).toContain("STRIPE_WEBHOOK_SECRET");
+      expect(issue?.message).toContain("STRIPE_SECRET_KEY");
+    }
+  });
+
+  it("accepts a webhook secret without a Stripe secret key", () => {
+    const result = environmentSchema.safeParse({
+      ...validEnvironment,
+      STRIPE_WEBHOOK_SECRET: "whsec_example",
+    });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.STRIPE_WEBHOOK_SECRET).toBe("whsec_example");
+      expect(result.data.STRIPE_SECRET_KEY).toBeUndefined();
+    }
+  });
+
+  it.each([
+    { STRIPE_SECRET_KEY: "  ", STRIPE_WEBHOOK_SECRET: "" },
+    { STRIPE_SECRET_KEY: "", STRIPE_WEBHOOK_SECRET: "   " },
+  ])("treats whitespace-only Stripe keys as unset: %j", (stripeValues) => {
+    const result = environmentSchema.safeParse({ ...validEnvironment, ...stripeValues });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.STRIPE_SECRET_KEY).toBeUndefined();
+      expect(result.data.STRIPE_WEBHOOK_SECRET).toBeUndefined();
+    }
+  });
+
   it("still rejects invalid required environment configuration", () => {
     const result = environmentSchema.safeParse({
       ...validEnvironment,
