@@ -1,6 +1,6 @@
 import { API_ROUTES, API_SERVICE_NAME, type HealthResponse } from "@pixelmart/shared";
 import cors from "cors";
-import express, { type Express, type Request, type Response } from "express";
+import express, { type Express, type Request, type RequestHandler, type Response } from "express";
 
 import { errorHandler } from "./common/error-handler.js";
 import { logger } from "./common/logger.js";
@@ -14,6 +14,7 @@ import { cartRouter } from "./routes/cart.js";
 import { ordersRouter } from "./routes/orders.js";
 import { paymentsRouter } from "./routes/payments.js";
 import { productsRouter } from "./routes/products.js";
+import { reviewsRouter } from "./routes/reviews.js";
 import {
   adminSellerApplicationsRouter,
   sellerApplicationsRouter,
@@ -21,12 +22,20 @@ import {
 import { protectedRouter } from "./routes/protected.js";
 import { uploadsRouter } from "./routes/uploads.js";
 
-export function createApp(): Express {
+export interface CreateAppOptions {
+  /** Mounted before all routes, e.g. to await database readiness on a serverless cold start. */
+  onRequest?: RequestHandler;
+}
+
+export function createApp(options: CreateAppOptions = {}): Express {
   const app = express();
 
   app.disable("x-powered-by");
   app.use(cors(corsOptions));
   app.use(requestLogger);
+  if (options.onRequest) {
+    app.use(options.onRequest);
+  }
   // Mounted before the JSON body parser so the Stripe webhook route can verify
   // signatures against the exact raw request body; initiation parses JSON itself.
   app.use(paymentsRouter);
@@ -55,6 +64,7 @@ export function createApp(): Express {
   app.use(adminProductsRouter);
   app.use(cartRouter);
   app.use(ordersRouter);
+  app.use(reviewsRouter);
   app.use(uploadsRouter);
 
   app.use(notFound);

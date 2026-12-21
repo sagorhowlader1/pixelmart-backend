@@ -4,12 +4,20 @@ import type { ReviewStatus } from "../constants/review.js";
 export interface ReviewView {
   id: string;
   productId: string;
-  buyerName: string;
+  /** Database-resolved public display name; null when the user is unavailable. */
+  buyerName: string | null;
+  /** Database-resolved product name; null when the product is unavailable. */
+  productName: string | null;
   rating: number;
   comment: string;
   status: ReviewStatus;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ReviewAdminView extends ReviewView {
+  moderationReason: string | null;
+  moderatedAt: string | null;
 }
 
 export interface ReviewListData {

@@ -68,6 +68,22 @@ describe("review schemas", () => {
         buyerId: "507f1f77bcf86cd799439012",
       }).success,
     ).toBe(false);
+    expect(
+      reviewCreateSchema.safeParse({
+        productId: PRODUCT_ID,
+        rating: 5,
+        comment: VALID_COMMENT,
+        buyerName: "Ava Maker",
+      }).success,
+    ).toBe(false);
+    expect(
+      reviewCreateSchema.safeParse({
+        productId: PRODUCT_ID,
+        rating: 5,
+        comment: VALID_COMMENT,
+        productName: "Pro Creator Bundle",
+      }).success,
+    ).toBe(false);
   });
 
   it("requires both rating and comment for update", () => {
@@ -77,6 +93,14 @@ describe("review schemas", () => {
     expect(
       reviewUpdateSchema.safeParse({ rating: 4, comment: VALID_COMMENT, productId: PRODUCT_ID })
         .success,
+    ).toBe(false);
+    expect(
+      reviewUpdateSchema.safeParse({
+        rating: 4,
+        comment: VALID_COMMENT,
+        buyerName: "Ava Maker",
+        productName: "Pro Creator Bundle",
+      }).success,
     ).toBe(false);
   });
 

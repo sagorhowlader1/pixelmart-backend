@@ -17,6 +17,8 @@ export interface ReviewRecord {
   buyerId: string;
   productId: string;
   sellerId: string;
+  buyerName: string | null;
+  productName: string | null;
   rating: number;
   comment: string;
   status: ReviewStatus;
@@ -62,6 +64,8 @@ export interface ReviewListResult {
 
 export interface ReviewRepositoryDependencies {
   reviews?: () => Collection<ReviewDocument>;
+  users?: () => Collection<{ _id: ObjectId; name?: unknown }>;
+  products?: () => Collection<{ _id: ObjectId; name?: unknown }>;
 }
 
 export interface ReviewRepository {
@@ -147,6 +151,8 @@ function toReviewRecord(document: ReviewDocument | null): ReviewRecord | null {
     buyerId: document.buyerId.toHexString(),
     productId: document.productId.toHexString(),
     sellerId: document.sellerId.toHexString(),
+    buyerName: null,
+    productName: null,
     rating: document.rating,
     comment: document.comment,
     status: document.status,
@@ -198,6 +204,65 @@ export function createReviewRepository(
   dependencies: ReviewRepositoryDependencies = {},
 ): ReviewRepository {
   const reviews = dependencies.reviews ?? (() => getCollection<ReviewDocument>(REVIEW_COLLECTION));
+  const users =
+    dependencies.users ?? (() => getCollection<{ _id: ObjectId; name?: unknown }>("user"));
+  const products =
+    dependencies.products ?? (() => getCollection<{ _id: ObjectId; name?: unknown }>("products"));
+
+  async function hydrateDisplayNames(records: ReviewRecord[]): Promise<ReviewRecord[]> {
+    if (records.length === 0) {
+      return records;
+    }
+
+    const buyerIds = [...new Set(records.map((record) => record.buyerId))].map(
+      (id) => new ObjectId(id),
+    );
+    const productIds = [...new Set(records.map((record) => record.productId))].map(
+      (id) => new ObjectId(id),
+    );
+
+    let userDocuments: Array<{ _id: ObjectId; name?: unknown }> = [];
+    let productDocuments: Array<{ _id: ObjectId; name?: unknown }> = [];
+    try {
+      [userDocuments, productDocuments] = await Promise.all([
+        users()
+          .find({ _id: { $in: buyerIds } }, { projection: { name: 1 } })
+          .toArray(),
+        products()
+          .find({ _id: { $in: productIds } }, { projection: { name: 1 } })
+          .toArray(),
+      ]);
+    } catch {
+      return records.map((record) => ({
+        ...record,
+        buyerName: null,
+        productName: null,
+      }));
+    }
+
+    const buyerNames = new Map(
+      userDocuments.map((document) => [
+        document._id.toHexString(),
+        typeof document.name === "string" && document.name.trim() !== ""
+          ? document.name.trim()
+          : null,
+      ]),
+    );
+    const productNames = new Map(
+      productDocuments.map((document) => [
+        document._id.toHexString(),
+        typeof document.name === "string" && document.name.trim() !== ""
+          ? document.name.trim()
+          : null,
+      ]),
+    );
+
+    return records.map((record) => ({
+      ...record,
+      buyerName: buyerNames.get(record.buyerId) ?? null,
+      productName: productNames.get(record.productId) ?? null,
+    }));
+  }
 
   async function list(
     filter: Filter<ReviewDocument>,
@@ -235,7 +300,9 @@ export function createReviewRepository(
     ]);
 
     return {
-      reviews: documents.map((document) => toReviewRecord(document) as ReviewRecord),
+      reviews: await hydrateDisplayNames(
+        documents.map((document) => toReviewRecord(document) as ReviewRecord),
+      ),
       total,
       averageRating:
         average && Number.isFinite(average.averageRating)
@@ -305,12 +372,13 @@ export function createReviewRepository(
       if (!record) {
         invalidStoredDocument();
       }
-      return record;
+      return (await hydrateDisplayNames([record]))[0] as ReviewRecord;
     },
 
     async findById(id: string): Promise<ReviewRecord | null> {
       const document = await reviews().findOne({ _id: toObjectId(id, "Review ID") });
-      return toReviewRecord(document);
+      const record = toReviewRecord(document);
+      return record ? ((await hydrateDisplayNames([record]))[0] ?? null) : null;
     },
 
     async findByBuyerAndProduct(buyerId: string, productId: string): Promise<ReviewRecord | null> {
@@ -318,7 +386,8 @@ export function createReviewRepository(
         buyerId: toObjectId(buyerId, "Buyer ID"),
         productId: toObjectId(productId, "Product ID"),
       });
-      return toReviewRecord(document);
+      const record = toReviewRecord(document);
+      return record ? ((await hydrateDisplayNames([record]))[0] ?? null) : null;
     },
 
     async updateByBuyerId(
@@ -343,7 +412,8 @@ export function createReviewRepository(
         { returnDocument: "after" },
       );
 
-      return toReviewRecord(document);
+      const record = toReviewRecord(document);
+      return record ? ((await hydrateDisplayNames([record]))[0] ?? null) : null;
     },
 
     async deleteByBuyerId(id: string, buyerId: string): Promise<boolean> {
@@ -424,7 +494,10 @@ export function createReviewRepository(
         { returnDocument: "after" },
       );
 
-      return toReviewRecord(document);
+      const record = toReviewRecord(document);
+      return record ? ((await hydrateDisplayNames([record]))[0] ?? null) : null;
     },
   };
 }
+
+export const reviewRepository = createReviewRepository();

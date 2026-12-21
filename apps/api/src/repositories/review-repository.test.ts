@@ -82,13 +82,35 @@ function fakeReviews(documents: ReviewDocument[] = []) {
     deleteOne: vi.fn(async (): Promise<{ deletedCount: number }> => ({ deletedCount: 0 })),
   };
 
-  return { collection: stubs as unknown as Collection<ReviewDocument>, stubs };
+  const users = {
+    find: vi.fn(() => ({
+      toArray: vi.fn(async () => [
+        { _id: new ObjectId(buyerId), name: "Ava Maker", email: "private@example.com" },
+      ]),
+    })),
+  };
+  const products = {
+    find: vi.fn(() => ({
+      toArray: vi.fn(async () => [{ _id: new ObjectId(productId), name: "Pro Creator Bundle" }]),
+    })),
+  };
+
+  return {
+    collection: stubs as unknown as Collection<ReviewDocument>,
+    usersCollection: users as unknown as Collection<{ _id: ObjectId; name?: unknown }>,
+    productsCollection: products as unknown as Collection<{ _id: ObjectId; name?: unknown }>,
+    stubs,
+  };
 }
 
 describe("review repository", () => {
   it("creates buyer/product uniqueness and listing indexes", async () => {
     const reviews = fakeReviews();
-    const repository = createReviewRepository({ reviews: () => reviews.collection });
+    const repository = createReviewRepository({
+      reviews: () => reviews.collection,
+      users: () => reviews.usersCollection,
+      products: () => reviews.productsCollection,
+    });
 
     await repository.ensureIndexes();
 
@@ -119,7 +141,11 @@ describe("review repository", () => {
 
   it("creates an active review with server timestamps and ownership ids", async () => {
     const reviews = fakeReviews();
-    const repository = createReviewRepository({ reviews: () => reviews.collection });
+    const repository = createReviewRepository({
+      reviews: () => reviews.collection,
+      users: () => reviews.usersCollection,
+      products: () => reviews.productsCollection,
+    });
 
     const record = await repository.create(createRecord());
 
@@ -134,6 +160,8 @@ describe("review repository", () => {
       buyerId,
       productId,
       sellerId,
+      buyerName: "Ava Maker",
+      productName: "Pro Creator Bundle",
       rating: 5,
       comment: "Excellent digital product.",
       status: "ACTIVE",
@@ -157,7 +185,11 @@ describe("review repository", () => {
     const document = storedDocument();
     const reviews = fakeReviews([document]);
     reviews.stubs.findOne.mockResolvedValue(document);
-    const repository = createReviewRepository({ reviews: () => reviews.collection });
+    const repository = createReviewRepository({
+      reviews: () => reviews.collection,
+      users: () => reviews.usersCollection,
+      products: () => reviews.productsCollection,
+    });
 
     await expect(repository.findById(reviewId)).resolves.toMatchObject({
       id: reviewId,
@@ -182,13 +214,18 @@ describe("review repository", () => {
     const updated = storedDocument({ rating: 4, comment: "Updated review comment." });
     const reviews = fakeReviews([updated]);
     reviews.stubs.findOneAndUpdate.mockResolvedValue(updated);
-    const repository = createReviewRepository({ reviews: () => reviews.collection });
+    const repository = createReviewRepository({
+      reviews: () => reviews.collection,
+      users: () => reviews.usersCollection,
+      products: () => reviews.productsCollection,
+    });
     const data: ReviewUpdateRecord = {
       rating: 4,
       comment: "Updated review comment.",
     };
 
-    await expect(repository.updateByBuyerId(reviewId, buyerId, data)).resolves.toMatchObject({
+    const result = await repository.updateByBuyerId(reviewId, buyerId, data);
+    expect(result).toMatchObject({
       rating: 4,
       comment: "Updated review comment.",
     });
@@ -203,6 +240,10 @@ describe("review repository", () => {
       status: "ACTIVE",
     });
     expect((update.$set as Record<string, unknown>).rating).toBe(4);
+    expect(result).toMatchObject({
+      buyerName: "Ava Maker",
+      productName: "Pro Creator Bundle",
+    });
   });
 
   it("deletes only a review owned by the explicit buyer", async () => {
@@ -220,7 +261,11 @@ describe("review repository", () => {
   it("lists active public reviews for a product with pagination and average rating", async () => {
     const document = storedDocument();
     const reviews = fakeReviews([document]);
-    const repository = createReviewRepository({ reviews: () => reviews.collection });
+    const repository = createReviewRepository({
+      reviews: () => reviews.collection,
+      users: () => reviews.usersCollection,
+      products: () => reviews.productsCollection,
+    });
 
     const result = await repository.listActiveByProduct(productId, {
       skip: 12,
@@ -231,15 +276,52 @@ describe("review repository", () => {
     expect(result.reviews).toHaveLength(1);
     expect(result.total).toBe(1);
     expect(result.averageRating).toBe(5);
+    expect(result.reviews[0]?.buyerName).toBe("Ava Maker");
+    expect(result.reviews[0]?.productName).toBe("Pro Creator Bundle");
     expect(reviews.stubs.find).toHaveBeenCalled();
+  });
+
+  it("uses honest null fallbacks and exposes no private user fields", async () => {
+    const document = storedDocument();
+    const reviews = fakeReviews([document]);
+    reviews.usersCollection = {
+      find: vi.fn(() => ({
+        toArray: vi.fn(async () => []),
+      })),
+    } as unknown as typeof reviews.usersCollection;
+    reviews.productsCollection = {
+      find: vi.fn(() => ({
+        toArray: vi.fn(async () => []),
+      })),
+    } as unknown as typeof reviews.productsCollection;
+    const repository = createReviewRepository({
+      reviews: () => reviews.collection,
+      users: () => reviews.usersCollection,
+      products: () => reviews.productsCollection,
+    });
+
+    const result = await repository.listActiveByProduct(productId);
+
+    expect(result.reviews[0]?.buyerName).toBeNull();
+    expect(result.reviews[0]?.productName).toBeNull();
+    expect(JSON.stringify(result.reviews[0])).not.toContain("private@example.com");
   });
 
   it("limits seller listings to the explicit seller and supports rating filters", async () => {
     const document = storedDocument();
     const reviews = fakeReviews([document]);
-    const repository = createReviewRepository({ reviews: () => reviews.collection });
+    const repository = createReviewRepository({
+      reviews: () => reviews.collection,
+      users: () => reviews.usersCollection,
+      products: () => reviews.productsCollection,
+    });
 
-    await repository.listBySeller(sellerId, { rating: 5, productId, skip: 0, limit: 20 });
+    const result = await repository.listBySeller(sellerId, {
+      rating: 5,
+      productId,
+      skip: 0,
+      limit: 20,
+    });
 
     expect(reviews.stubs.countDocuments).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -248,12 +330,18 @@ describe("review repository", () => {
         rating: 5,
       }),
     );
+    expect(result.reviews[0]?.buyerName).toBe("Ava Maker");
+    expect(result.reviews[0]?.productName).toBe("Pro Creator Bundle");
   });
 
   it("supports admin listings and status/rating filters", async () => {
     const document = storedDocument({ status: "REMOVED" });
     const reviews = fakeReviews([document]);
-    const repository = createReviewRepository({ reviews: () => reviews.collection });
+    const repository = createReviewRepository({
+      reviews: () => reviews.collection,
+      users: () => reviews.usersCollection,
+      products: () => reviews.productsCollection,
+    });
 
     await repository.listAll({ status: "REMOVED", rating: 1, skip: 0, limit: 10 });
 
@@ -266,7 +354,11 @@ describe("review repository", () => {
   it("lists only the requested buyer's reviews with pagination", async () => {
     const ownDocument = storedDocument({ buyerId: new ObjectId(buyerId) });
     const reviews = fakeReviews([ownDocument]);
-    const repository = createReviewRepository({ reviews: () => reviews.collection });
+    const repository = createReviewRepository({
+      reviews: () => reviews.collection,
+      users: () => reviews.usersCollection,
+      products: () => reviews.productsCollection,
+    });
 
     const result = await repository.listByBuyerId(buyerId, { skip: 12, limit: 12 });
 
@@ -278,6 +370,8 @@ describe("review repository", () => {
     });
     expect(result.reviews).toHaveLength(1);
     expect(result.reviews[0]?.buyerId).toBe(buyerId);
+    expect(result.reviews[0]?.buyerName).toBe("Ava Maker");
+    expect(result.reviews[0]?.productName).toBe("Pro Creator Bundle");
   });
 
   it("counts only the requested buyer's reviews", async () => {
@@ -301,7 +395,11 @@ describe("review repository", () => {
     });
     const reviews = fakeReviews([removed]);
     reviews.stubs.findOneAndUpdate.mockResolvedValue(removed);
-    const repository = createReviewRepository({ reviews: () => reviews.collection });
+    const repository = createReviewRepository({
+      reviews: () => reviews.collection,
+      users: () => reviews.usersCollection,
+      products: () => reviews.productsCollection,
+    });
 
     const result = await repository.removeByAdmin(reviewId, moderatorId, {
       reason: "Prohibited content.",
@@ -325,6 +423,10 @@ describe("review repository", () => {
       status: "ACTIVE",
     });
     expect((update.$set as Record<string, unknown>).moderatedBy).toEqual(new ObjectId(moderatorId));
+    expect(result).toMatchObject({
+      buyerName: "Ava Maker",
+      productName: "Pro Creator Bundle",
+    });
   });
 
   it("rejects invalid ObjectIds before repository queries", async () => {
