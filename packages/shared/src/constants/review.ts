@@ -6,6 +6,10 @@ export const REVIEW_COMMENT_MAX_LENGTH = 1000;
 export const REVIEW_MODERATION_REASON_MIN_LENGTH = 10;
 export const REVIEW_MODERATION_REASON_MAX_LENGTH = 1000;
 
+/** Public homepage recent-reviews feed: a small, bounded number of cards. */
+export const RECENT_REVIEW_DEFAULT_LIMIT = 4;
+export const RECENT_REVIEW_MAX_LIMIT = 20;
+
 export const REVIEW_STATUSES = ["ACTIVE", "REMOVED"] as const;
 
 export type ReviewStatus = (typeof REVIEW_STATUSES)[number];

@@ -1,4 +1,6 @@
 import {
+  RECENT_REVIEW_DEFAULT_LIMIT,
+  RECENT_REVIEW_MAX_LIMIT,
   reviewCreateSchema,
   reviewModerationSchema,
   reviewUpdateSchema,
@@ -14,6 +16,7 @@ import { ApiError } from "../common/api-error.js";
 import type { OrderRecord, OrderRepository } from "../repositories/order-repository.js";
 import type { ProductRecord, ProductRepository } from "../repositories/product-repository.js";
 import type {
+  RecentReviewRecord,
   ReviewRecord,
   ReviewRepository,
   ReviewListResult,
@@ -48,6 +51,8 @@ export interface ReviewService {
   update(buyer: AuthenticatedUser, id: string, input: ReviewUpdateData): Promise<ReviewRecord>;
   delete(buyer: AuthenticatedUser, id: string): Promise<{ deleted: true }>;
   listActiveByProduct(productId: string, query?: ReviewPaginationQuery): Promise<ReviewPageResult>;
+  /** Public recent reviews across PUBLISHED products; no authentication is required. */
+  listRecentActive(limit?: number): Promise<RecentReviewRecord[]>;
   listBySeller(seller: AuthenticatedUser, query?: ReviewPaginationQuery): Promise<ReviewPageResult>;
   listAll(admin: AuthenticatedUser, query?: ReviewPaginationQuery): Promise<ReviewPageResult>;
   removeByAdmin(
@@ -70,6 +75,7 @@ export interface ReviewServiceDependencies {
     | "listByBuyerId"
     | "countByBuyerId"
     | "listActiveByProduct"
+    | "listRecentActive"
     | "listBySeller"
     | "listAll"
     | "removeByAdmin"
@@ -157,6 +163,17 @@ function normalizePagination(query: ReviewPaginationQuery = {}): {
     ...(query.status !== undefined ? { status: query.status } : {}),
     ...(productId !== undefined ? { productId } : {}),
   };
+}
+
+function normalizeRecentLimit(limit: number = RECENT_REVIEW_DEFAULT_LIMIT): number {
+  if (!Number.isInteger(limit) || limit < 1 || limit > RECENT_REVIEW_MAX_LIMIT) {
+    throw new ApiError(
+      400,
+      "VALIDATION_ERROR",
+      `Limit must be an integer between 1 and ${RECENT_REVIEW_MAX_LIMIT}.`,
+    );
+  }
+  return limit;
 }
 
 function toPageResult(result: ReviewListResult, page: number, limit: number): ReviewPageResult {
@@ -293,6 +310,10 @@ export function createReviewService(dependencies: ReviewServiceDependencies): Re
         ...(normalized.rating !== undefined ? { rating: normalized.rating } : {}),
       });
       return toPageResult(result, normalized.page, normalized.limit);
+    },
+
+    async listRecentActive(limit = RECENT_REVIEW_DEFAULT_LIMIT) {
+      return reviewRepository.listRecentActive(normalizeRecentLimit(limit));
     },
 
     async listBySeller(seller, query) {

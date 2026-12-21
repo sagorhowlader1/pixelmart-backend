@@ -179,6 +179,7 @@ function createDependencies(
     listByBuyerId: vi.fn(async () => emptyList()),
     countByBuyerId: vi.fn(async () => 0),
     listActiveByProduct: vi.fn(async () => emptyList()),
+    listRecentActive: vi.fn(async () => []),
     listBySeller: vi.fn(async () => emptyList()),
     listAll: vi.fn(async () => emptyList()),
     removeByAdmin: vi.fn(async () => null),
@@ -536,6 +537,30 @@ describe("review service", () => {
       averageRating: 5,
       total: 1,
     });
+  });
+
+  it("uses the default and custom limits for recent public reviews", async () => {
+    const { dependencies } = createDependencies();
+    const service = createReviewService(dependencies);
+
+    await expect(service.listRecentActive()).resolves.toEqual([]);
+    expect(dependencies.reviewRepository.listRecentActive).toHaveBeenCalledWith(4);
+
+    await service.listRecentActive(2);
+    expect(dependencies.reviewRepository.listRecentActive).toHaveBeenLastCalledWith(2);
+  });
+
+  it("rejects invalid recent-review limits", async () => {
+    const { dependencies } = createDependencies();
+    const service = createReviewService(dependencies);
+
+    for (const limit of [0, 21, 1.5]) {
+      await expect(service.listRecentActive(limit)).rejects.toMatchObject({
+        statusCode: 400,
+        code: "VALIDATION_ERROR",
+      });
+    }
+    expect(dependencies.reviewRepository.listRecentActive).not.toHaveBeenCalled();
   });
 
   it("rejects non-buyer create, update, and delete operations", async () => {

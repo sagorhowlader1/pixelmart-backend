@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../common/api-error.js";
 import { errorHandler } from "../common/error-handler.js";
-import type { ReviewRecord } from "../repositories/review-repository.js";
+import type { RecentReviewRecord, ReviewRecord } from "../repositories/review-repository.js";
 import { createVerifyRole } from "../middleware/verify-role.js";
 import { type ReviewPageResult, type ReviewService } from "../services/review-service.js";
 import { createReviewsRouter, REVIEW_API_ROUTES } from "./reviews.js";
@@ -47,6 +47,26 @@ function review(overrides: Partial<ReviewRecord> = {}): ReviewRecord {
   };
 }
 
+function recentReview(overrides: Partial<RecentReviewRecord> = {}): RecentReviewRecord {
+  return {
+    ...review(),
+    product: {
+      id: productId,
+      categoryId: "507f1f77bcf86cd799439030",
+      name: "Pro Creator Bundle",
+      slug: "pro-creator-bundle",
+      shortDescription: "A creator bundle",
+      thumbnail: { url: "https://example.com/thumb.png" },
+      regularPrice: 49,
+      discountPrice: 39,
+      tags: ["bundle"],
+      fileType: "ZIP",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    },
+    ...overrides,
+  };
+}
+
 function page(overrides: Partial<ReviewPageResult> = {}): ReviewPageResult {
   return {
     reviews: [],
@@ -74,6 +94,7 @@ function mockService(overrides: Partial<ReviewService> = {}): ReviewService {
     ),
     delete: vi.fn(async () => ({ deleted: true as const })),
     listActiveByProduct: vi.fn(async () => page()),
+    listRecentActive: vi.fn(async () => []),
     listBySeller: vi.fn(async () => page()),
     listAll: vi.fn(async () => page()),
     removeByAdmin: vi.fn(async (_admin, _id, input) =>
@@ -165,6 +186,57 @@ describe("review routes", () => {
 
     expect(response.status).toBe(200);
     expect(response.body.data).toEqual({ averageRating: 5, total: 1 });
+  });
+
+  it("serves recent reviews publicly with the default limit and safe fields", async () => {
+    const service = mockService({
+      listRecentActive: vi.fn(async () => [recentReview()]),
+    });
+
+    const response = await request(createTestApp(service)).get(REVIEW_API_ROUTES.RECENT);
+
+    expect(response.status).toBe(200);
+    expect(service.listRecentActive).toHaveBeenCalledWith(4);
+    expect(response.body.data.limit).toBe(4);
+    expect(response.body.data.reviews).toHaveLength(1);
+    expect(response.body.data.reviews[0]).toMatchObject({
+      id: reviewId,
+      productId,
+      buyerName: "Ava Maker",
+      productName: "Pro Creator Bundle",
+      status: "ACTIVE",
+      product: { id: productId, name: "Pro Creator Bundle", slug: "pro-creator-bundle" },
+    });
+
+    const serialized = JSON.stringify(response.body);
+    expect(serialized).not.toContain(buyerId);
+    expect(serialized).not.toContain(sellerId);
+    expect(serialized).not.toContain("test@example.com");
+    expect(serialized).not.toContain("moderationReason");
+    expect(serialized).not.toContain("storageKey");
+  });
+
+  it("accepts a custom recent limit and validates invalid limits", async () => {
+    const service = mockService();
+    const app = createTestApp(service);
+
+    const custom = await request(app).get(`${REVIEW_API_ROUTES.RECENT}?limit=2`);
+    expect(custom.status).toBe(200);
+    expect(service.listRecentActive).toHaveBeenCalledWith(2);
+
+    for (const query of ["limit=0", "limit=21", "limit=abc", `buyerId=${buyerId}`]) {
+      const invalid = await request(app).get(`${REVIEW_API_ROUTES.RECENT}?${query}`);
+      expect(invalid.status).toBe(400);
+      expect(invalid.body.error.code).toBe("VALIDATION_ERROR");
+    }
+    expect(service.listRecentActive).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns an empty recent-review list when there are no matches", async () => {
+    const response = await request(createTestApp(mockService())).get(REVIEW_API_ROUTES.RECENT);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual({ reviews: [], limit: 4 });
   });
 
   it("rejects invalid public pagination and unknown query parameters", async () => {

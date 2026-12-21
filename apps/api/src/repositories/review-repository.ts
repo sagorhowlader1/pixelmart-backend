@@ -1,13 +1,25 @@
 import {
+  RECENT_REVIEW_DEFAULT_LIMIT,
+  RECENT_REVIEW_MAX_LIMIT,
   REVIEW_RATING_MAX,
   REVIEW_RATING_MIN,
   isReviewStatus,
+  type PublicProductSummary,
+  type PublicProductThumbnail,
   type ReviewStatus,
 } from "@pixelmart/shared";
-import { MongoServerError, ObjectId, type Collection, type Filter, type Sort } from "mongodb";
+import {
+  MongoServerError,
+  ObjectId,
+  type Collection,
+  type Document,
+  type Filter,
+  type Sort,
+} from "mongodb";
 
 import { ApiError } from "../common/api-error.js";
 import { getCollection } from "../db/collections.js";
+import type { ProductDocument } from "../types/product-documents.js";
 import type { ReviewDocument } from "../types/review-documents.js";
 
 const REVIEW_COLLECTION = "reviews";
@@ -27,6 +39,30 @@ export interface ReviewRecord {
   moderationReason: string | null;
   moderatedBy: string | null;
   moderatedAt: Date | null;
+}
+
+/** Review paired with the safe public product summary needed by homepage review cards. */
+export interface RecentReviewRecord extends ReviewRecord {
+  product: PublicProductSummary;
+}
+
+/** Product fields projected from the products collection for a recent review card. */
+type RecentProductProjection = Pick<
+  ProductDocument,
+  | "_id"
+  | "categoryId"
+  | "name"
+  | "slug"
+  | "shortDescription"
+  | "regularPrice"
+  | "discountPrice"
+  | "tags"
+  | "fileType"
+  | "createdAt"
+> & { thumbnail: PublicProductThumbnail };
+
+interface AggregatedRecentReview extends ReviewDocument {
+  product: RecentProductProjection;
 }
 
 export interface ReviewCreateRecord {
@@ -65,7 +101,7 @@ export interface ReviewListResult {
 export interface ReviewRepositoryDependencies {
   reviews?: () => Collection<ReviewDocument>;
   users?: () => Collection<{ _id: ObjectId; name?: unknown }>;
-  products?: () => Collection<{ _id: ObjectId; name?: unknown }>;
+  products?: () => Collection<ProductDocument>;
 }
 
 export interface ReviewRepository {
@@ -82,6 +118,8 @@ export interface ReviewRepository {
   listByBuyerId(buyerId: string, options?: ReviewListOptions): Promise<ReviewListResult>;
   countByBuyerId(buyerId: string): Promise<number>;
   listActiveByProduct(productId: string, options?: ReviewListOptions): Promise<ReviewListResult>;
+  /** Newest ACTIVE reviews on PUBLISHED products, across all products. */
+  listRecentActive(limit: number): Promise<RecentReviewRecord[]>;
   listBySeller(sellerId: string, options?: ReviewListOptions): Promise<ReviewListResult>;
   listAll(options?: ReviewListOptions): Promise<ReviewListResult>;
   removeByAdmin(
@@ -164,6 +202,46 @@ function toReviewRecord(document: ReviewDocument | null): ReviewRecord | null {
   };
 }
 
+/** Maps a stored product to the safe public fields attached to a recent review card. */
+function toRecentProductSummary(document: RecentProductProjection): PublicProductSummary {
+  if (
+    !(document._id instanceof ObjectId) ||
+    !(document.categoryId instanceof ObjectId) ||
+    !isNonEmptyString(document.name) ||
+    !isNonEmptyString(document.slug) ||
+    !isNonEmptyString(document.thumbnail?.url)
+  ) {
+    invalidStoredDocument();
+  }
+
+  const source = document.thumbnail;
+  const thumbnail: PublicProductThumbnail = { url: source.url };
+  const alt = source.alt?.trim();
+  if (alt) {
+    thumbnail.alt = alt;
+  }
+  if (source.width !== undefined) {
+    thumbnail.width = source.width;
+  }
+  if (source.height !== undefined) {
+    thumbnail.height = source.height;
+  }
+
+  return {
+    id: document._id.toHexString(),
+    categoryId: document.categoryId.toHexString(),
+    name: document.name,
+    slug: document.slug,
+    shortDescription: document.shortDescription,
+    thumbnail,
+    regularPrice: document.regularPrice,
+    discountPrice: document.discountPrice ?? null,
+    tags: document.tags ?? [],
+    fileType: document.fileType,
+    createdAt: document.createdAt.toISOString(),
+  };
+}
+
 function normalizeListOptions(options: ReviewListOptions = {}): {
   skip: number;
   limit: number;
@@ -206,8 +284,7 @@ export function createReviewRepository(
   const reviews = dependencies.reviews ?? (() => getCollection<ReviewDocument>(REVIEW_COLLECTION));
   const users =
     dependencies.users ?? (() => getCollection<{ _id: ObjectId; name?: unknown }>("user"));
-  const products =
-    dependencies.products ?? (() => getCollection<{ _id: ObjectId; name?: unknown }>("products"));
+  const products = dependencies.products ?? (() => getCollection<ProductDocument>("products"));
 
   async function hydrateDisplayNames(records: ReviewRecord[]): Promise<ReviewRecord[]> {
     if (records.length === 0) {
@@ -222,7 +299,7 @@ export function createReviewRepository(
     );
 
     let userDocuments: Array<{ _id: ObjectId; name?: unknown }> = [];
-    let productDocuments: Array<{ _id: ObjectId; name?: unknown }> = [];
+    let productDocuments: ProductDocument[] = [];
     try {
       [userDocuments, productDocuments] = await Promise.all([
         users()
@@ -453,6 +530,68 @@ export function createReviewRepository(
         },
         options,
       );
+    },
+
+    async listRecentActive(limit) {
+      const safeLimit = Number.isFinite(limit)
+        ? Math.max(1, Math.min(RECENT_REVIEW_MAX_LIMIT, Math.trunc(limit)))
+        : RECENT_REVIEW_DEFAULT_LIMIT;
+
+      // $match + $sort are served by the existing review_status_created_at index.
+      // The lookup filters products inside MongoDB, so no unbounded product-ID list
+      // is materialized in Node.js and non-published reviews never consume a card slot.
+      const pipeline: Document[] = [
+        { $match: { status: "ACTIVE" } },
+        { $sort: { createdAt: -1, _id: -1 } },
+        {
+          $lookup: {
+            from: products().collectionName,
+            localField: "productId",
+            foreignField: "_id",
+            as: "product",
+            pipeline: [
+              { $match: { status: "PUBLISHED" } },
+              {
+                $project: {
+                  _id: 1,
+                  categoryId: 1,
+                  name: 1,
+                  slug: 1,
+                  shortDescription: 1,
+                  "thumbnail.url": 1,
+                  "thumbnail.alt": 1,
+                  "thumbnail.width": 1,
+                  "thumbnail.height": 1,
+                  regularPrice: 1,
+                  discountPrice: 1,
+                  tags: 1,
+                  fileType: 1,
+                  createdAt: 1,
+                },
+              },
+            ],
+          },
+        },
+        { $unwind: "$product" },
+        { $limit: safeLimit },
+      ];
+
+      const documents = await reviews().aggregate<AggregatedRecentReview>(pipeline).toArray();
+      if (documents.length === 0) {
+        return [];
+      }
+
+      const hydrated = await hydrateDisplayNames(
+        documents.map((document) => toReviewRecord(document) as ReviewRecord),
+      );
+      const productsById = new Map(
+        documents.map((document) => [document._id.toHexString(), document.product] as const),
+      );
+
+      return hydrated.flatMap((record) => {
+        const product = productsById.get(record.id);
+        return product ? [{ ...record, product: toRecentProductSummary(product) }] : [];
+      });
     },
 
     async listBySeller(

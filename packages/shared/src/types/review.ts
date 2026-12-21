@@ -1,4 +1,5 @@
 import type { ReviewStatus } from "../constants/review.js";
+import type { PublicProductSummary } from "./product.js";
 
 /** Public review view; Buyer identity is represented only by a display-safe name. */
 export interface ReviewView {
@@ -31,4 +32,14 @@ export interface ReviewListData {
 
 export interface ReviewData {
   review: ReviewView;
+}
+
+/** Public review paired with safe product details for homepage review cards. */
+export interface RecentReviewView extends ReviewView {
+  product: PublicProductSummary;
+}
+
+export interface RecentReviewListData {
+  reviews: RecentReviewView[];
+  limit: number;
 }

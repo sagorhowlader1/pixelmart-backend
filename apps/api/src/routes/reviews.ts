@@ -1,4 +1,7 @@
 import {
+  API_ROUTES,
+  RECENT_REVIEW_DEFAULT_LIMIT,
+  RECENT_REVIEW_MAX_LIMIT,
   isReviewStatus,
   reviewCreateSchema,
   reviewModerationSchema,
@@ -6,6 +9,7 @@ import {
   reviewUpdateSchema,
   type ApiSuccessPayload,
   type AuthenticatedUser,
+  type RecentReviewView,
   type ReviewAdminView,
   type ReviewStatus,
   type ReviewView,
@@ -18,7 +22,7 @@ import { verifyToken } from "../middleware/verify-token.js";
 import { orderRepository } from "../repositories/order-repository.js";
 import { productRepository } from "../repositories/product-repository.js";
 import { createReviewRepository } from "../repositories/review-repository.js";
-import type { ReviewRecord } from "../repositories/review-repository.js";
+import type { RecentReviewRecord, ReviewRecord } from "../repositories/review-repository.js";
 import {
   createReviewService,
   REVIEW_DEFAULT_LIMIT,
@@ -31,6 +35,7 @@ import {
 export const REVIEW_API_ROUTES = {
   PUBLIC_PRODUCT: "/api/reviews/products/:productId",
   PUBLIC_SUMMARY: "/api/reviews/products/:productId/summary",
+  RECENT: API_ROUTES.REVIEWS.RECENT,
   BASE: "/api/reviews",
   BY_ID: "/api/reviews/:reviewId",
   BUYER_MINE: "/api/reviews/buyer/me",
@@ -89,6 +94,10 @@ function toReviewView(record: ReviewRecord): ReviewView {
     createdAt: record.createdAt.toISOString(),
     updatedAt: record.updatedAt.toISOString(),
   };
+}
+
+function toRecentReviewView(record: RecentReviewRecord): RecentReviewView {
+  return { ...toReviewView(record), product: record.product };
 }
 
 function toReviewAdminView(record: ReviewRecord): ReviewAdminView {
@@ -227,6 +236,16 @@ export function createReviewsRouter(dependencies: ReviewsRouterDependencies = {}
     const productId = reviewProductIdSchema.parse(param(request, "productId"));
     const summary = await service.getProductReviewSummary(productId);
     send(response, summary);
+  });
+
+  // Public homepage feed: no auth, bounded limit, and only PUBLISHED products' ACTIVE reviews.
+  router.get(REVIEW_API_ROUTES.RECENT, async (request: Request, response: Response) => {
+    rejectUnknownQueryKeys(request, ["limit"]);
+    const limit =
+      parsePositiveInteger(request, "limit", RECENT_REVIEW_MAX_LIMIT) ??
+      RECENT_REVIEW_DEFAULT_LIMIT;
+    const reviews = await service.listRecentActive(limit);
+    send(response, { reviews: reviews.map(toRecentReviewView), limit });
   });
 
   router.post(
