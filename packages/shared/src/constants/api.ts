@@ -34,6 +34,9 @@ export const API_ROUTES = {
   PAYMENTS: {
     STRIPE_WEBHOOK: "/api/payments/stripe/webhook",
   },
+  AI: {
+    RECOMMENDATIONS: "/api/recommendations",
+  },
   REVIEWS: {
     RECENT: "/api/reviews/recent",
   },

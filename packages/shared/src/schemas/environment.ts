@@ -60,6 +60,12 @@ const integrationEnvironmentSchema = z.object({
   /** Server-side only. Never expose this key to client bundles, props, or logs. */
   IMGBB_API_KEY: optionalNonEmptyString,
   /**
+   * Server-side Google Gemini API key. Never expose to client bundles, props, or logs.
+   * Used by the AI Recommendation feature to generate product recommendations from
+   * natural-language queries and marketplace product data.
+   */
+  AI_API_KEY: optionalNonEmptyString,
+  /**
    * Server-side Stripe credentials. Never expose to client bundles, props, or logs.
    * `STRIPE_SECRET_KEY` starts a Checkout Session; `STRIPE_WEBHOOK_SECRET` verifies
    * webhook signatures. `STRIPE_CURRENCY` must match the order currency or payment

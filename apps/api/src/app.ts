@@ -16,6 +16,7 @@ import { ordersRouter } from "./routes/orders.js";
 import { paymentsRouter } from "./routes/payments.js";
 import { productsRouter } from "./routes/products.js";
 import { reviewsRouter } from "./routes/reviews.js";
+import { recommendationsRouter } from "./routes/recommendations.js";
 import {
   adminSellerApplicationsRouter,
   sellerApplicationsRouter,
@@ -66,6 +67,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
   app.use(cartRouter);
   app.use(ordersRouter);
   app.use(reviewsRouter);
+  app.use(recommendationsRouter);
   app.use(uploadsRouter);
   app.use(dashboardStatsRouter);
 
