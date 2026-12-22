@@ -11,6 +11,7 @@ import { getConnectionState } from "./db/client.js";
 import { adminCategoriesRouter, categoriesRouter } from "./routes/categories.js";
 import { adminProductsRouter } from "./routes/admin-products.js";
 import { cartRouter } from "./routes/cart.js";
+import { dashboardStatsRouter } from "./routes/dashboard-stats.js";
 import { ordersRouter } from "./routes/orders.js";
 import { paymentsRouter } from "./routes/payments.js";
 import { productsRouter } from "./routes/products.js";
@@ -66,6 +67,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
   app.use(ordersRouter);
   app.use(reviewsRouter);
   app.use(uploadsRouter);
+  app.use(dashboardStatsRouter);
 
   app.use(notFound);
   app.use(errorHandler);

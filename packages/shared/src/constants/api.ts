@@ -50,6 +50,11 @@ export const API_ROUTES = {
     APPROVE: "/api/admin/products/:id/approve",
     REJECT: "/api/admin/products/:id/reject",
   },
+  DASHBOARD: {
+    ADMIN_STATS: "/api/admin/dashboard/stats",
+    SELLER_STATS: "/api/dashboard/seller/stats",
+    BUYER_STATS: "/api/dashboard/buyer/stats",
+  },
 } as const;
 
 export const API_SERVICE_NAME = "pixelmart-api";
