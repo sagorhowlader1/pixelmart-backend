@@ -22,6 +22,7 @@ export * from "./schemas/review.js";
 export * from "./types/api.js";
 export * from "./types/auth.js";
 export * from "./types/cart.js";
+export * from "./types/dashboard-stats.js";
 export * from "./types/order.js";
 export * from "./types/payment.js";
 export * from "./types/category.js";

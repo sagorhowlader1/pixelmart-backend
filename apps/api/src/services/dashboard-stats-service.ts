@@ -1,5 +1,7 @@
 import { ObjectId, type Collection, type Document } from "mongodb";
 
+import type { AdminStats, BuyerStats, ReviewStats, SellerStats } from "@pixelmart/shared";
+
 import { getCollection } from "../db/collections.js";
 
 const USER_COLLECTION = "user";
@@ -16,42 +18,6 @@ export interface DashboardStatsServiceDependencies {
   orders: () => Collection<Document>;
   payments: () => Collection<Document>;
   reviews: () => Collection<Document>;
-}
-
-export interface ReviewStats {
-  totalActive: number;
-  totalRemoved: number;
-  averageRating: number | null;
-}
-
-export interface AdminStats {
-  totalUsers: number;
-  totalSellers: number;
-  pendingSellerApplications: number;
-  productsByStatus: { status: string; count: number }[];
-  ordersByStatus: { status: string; count: number }[];
-  totalRevenue: number;
-  reviewStats: ReviewStats;
-}
-
-export interface SellerStats {
-  totalProducts: number;
-  publishedProducts: number;
-  pendingProducts: number;
-  rejectedProducts: number;
-  archivedProducts: number;
-  totalOrders: number;
-  completedOrders: number;
-  salesRevenue: number;
-  reviewStats: ReviewStats;
-}
-
-export interface BuyerStats {
-  totalOrders: number;
-  completedOrders: number;
-  pendingOrders: number;
-  cancelledOrders: number;
-  totalReviews: number;
 }
 
 export interface DashboardStatsService {
@@ -79,17 +45,14 @@ export function createDashboardStatsService(
 ): DashboardStatsService {
   const {
     users = () => getCollection<Document>(USER_COLLECTION),
-    sellerApplications = () =>
-      getCollection<Document>(SELLER_APPLICATION_COLLECTION),
+    sellerApplications = () => getCollection<Document>(SELLER_APPLICATION_COLLECTION),
     products = () => getCollection<Document>(PRODUCT_COLLECTION),
     orders = () => getCollection<Document>(ORDER_COLLECTION),
     payments = () => getCollection<Document>(PAYMENT_COLLECTION),
     reviews = () => getCollection<Document>(REVIEW_COLLECTION),
   } = dependencies;
 
-  async function computeReviewStats(
-    sellerId: ObjectId | null,
-  ): Promise<ReviewStats> {
+  async function computeReviewStats(sellerId: ObjectId | null): Promise<ReviewStats> {
     const match: Document = sellerId ? { sellerId } : {};
     const result = await reviews()
       .aggregate<{
@@ -126,8 +89,7 @@ export function createDashboardStatsService(
     return {
       totalActive,
       totalRemoved,
-      averageRating:
-        totalRatingCount > 0 ? roundAverage(totalRatingSum / totalRatingCount) : null,
+      averageRating: totalRatingCount > 0 ? roundAverage(totalRatingSum / totalRatingCount) : null,
     };
   }
 
