@@ -212,6 +212,26 @@ export function createDashboardStatsService(
       ])
       .toArray();
 
+    const monthlyRaw = await orders()
+      .aggregate<{ _id: string; grossSales: number }>([
+        { $unwind: "$items" },
+        {
+          $match: {
+            "items.productId": { $in: sellerProductIds },
+            paymentStatus: "PAID",
+            orderStatus: "COMPLETED",
+          },
+        },
+        {
+          $addFields: {
+            month: { $dateToString: { format: "%Y-%m", date: "$createdAt" } },
+          },
+        },
+        { $group: { _id: "$month", grossSales: { $sum: "$items.lineTotal" } } },
+        { $sort: { _id: 1 } },
+      ])
+      .toArray();
+
     const reviewStats = await computeReviewStats(sellerObjectId);
 
     return {
@@ -223,6 +243,16 @@ export function createDashboardStatsService(
       totalOrders,
       completedOrders,
       salesRevenue: revenueRaw.length > 0 ? revenueRaw[0].revenue : 0,
+      monthlySales: monthlyRaw.map((row) => {
+        const grossSales = roundAverage(row.grossSales) ?? 0;
+        const platformCommission = roundAverage(grossSales * 0.1) ?? 0;
+        return {
+          month: row._id,
+          grossSales,
+          platformCommission,
+          netEarnings: roundAverage(grossSales * 0.9) ?? 0,
+        };
+      }),
       reviewStats,
     };
   }

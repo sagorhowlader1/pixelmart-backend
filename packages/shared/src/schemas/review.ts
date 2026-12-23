@@ -7,6 +7,8 @@ import {
   REVIEW_MODERATION_REASON_MIN_LENGTH,
   REVIEW_RATING_MAX,
   REVIEW_RATING_MIN,
+  REVIEW_REPLY_MAX_LENGTH,
+  REVIEW_REPLY_MIN_LENGTH,
 } from "../constants/review.js";
 
 const OBJECT_ID_PATTERN = /^[a-fA-F0-9]{24}$/;
@@ -33,6 +35,20 @@ export const reviewModerationReasonSchema = z
   .trim()
   .min(REVIEW_MODERATION_REASON_MIN_LENGTH, "Moderation reason is too short.")
   .max(REVIEW_MODERATION_REASON_MAX_LENGTH, "Moderation reason is too long.");
+
+/** Seller reply text: trimmed, non-empty, max 500 characters, server-owned identity only. */
+export const sellerReplySchema = z
+  .object({
+    text: z
+      .string()
+      .trim()
+      .min(REVIEW_REPLY_MIN_LENGTH, "Reply text is required.")
+      .max(
+        REVIEW_REPLY_MAX_LENGTH,
+        `Reply text must be at most ${REVIEW_REPLY_MAX_LENGTH} characters.`,
+      ),
+  })
+  .strict();
 
 /** Buyer identity, seller identity, order, status, and moderation fields are server-owned. */
 export const reviewCreateSchema = z
@@ -64,3 +80,5 @@ export type ReviewUpdateInput = z.input<typeof reviewUpdateSchema>;
 export type ReviewUpdateData = z.output<typeof reviewUpdateSchema>;
 export type ReviewModerationInput = z.input<typeof reviewModerationSchema>;
 export type ReviewModerationData = z.output<typeof reviewModerationSchema>;
+export type SellerReplyInput = z.input<typeof sellerReplySchema>;
+export type SellerReplyData = z.output<typeof sellerReplySchema>;

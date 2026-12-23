@@ -7,7 +7,12 @@ import {
   REVIEW_RATING_MAX,
   REVIEW_RATING_MIN,
 } from "../constants/review.js";
-import { reviewCreateSchema, reviewModerationSchema, reviewUpdateSchema } from "./review.js";
+import {
+  reviewCreateSchema,
+  reviewModerationSchema,
+  reviewUpdateSchema,
+  sellerReplySchema,
+} from "./review.js";
 
 const PRODUCT_ID = "507f1f77bcf86cd799439011";
 const VALID_COMMENT = "Excellent product and a very smooth purchase.";
@@ -126,5 +131,39 @@ describe("review schemas", () => {
     expect(isReviewStatus("ACTIVE")).toBe(true);
     expect(isReviewStatus("REMOVED")).toBe(true);
     expect(isReviewStatus("PUBLISHED")).toBe(false);
+  });
+});
+
+describe("sellerReplySchema", () => {
+  it("accepts and trims a valid reply", () => {
+    expect(sellerReplySchema.parse({ text: "  Thanks for the purchase!  " })).toEqual({
+      text: "Thanks for the purchase!",
+    });
+  });
+
+  it("accepts a reply of exactly 500 characters", () => {
+    const result = sellerReplySchema.safeParse({ text: "x".repeat(500) });
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects empty and whitespace-only text", () => {
+    expect(sellerReplySchema.safeParse({ text: "" }).success).toBe(false);
+    expect(sellerReplySchema.safeParse({ text: "   " }).success).toBe(false);
+  });
+
+  it("rejects replies longer than 500 characters", () => {
+    expect(sellerReplySchema.safeParse({ text: "x".repeat(501) }).success).toBe(false);
+  });
+
+  it("rejects unknown properties such as sellerId and authorId", () => {
+    expect(
+      sellerReplySchema.safeParse({ text: "hello", sellerId: "507f1f77bcf86cd799439018" }).success,
+    ).toBe(false);
+    expect(
+      sellerReplySchema.safeParse({
+        text: "hello",
+        authorId: "507f1f77bcf86cd799439018",
+      }).success,
+    ).toBe(false);
   });
 });

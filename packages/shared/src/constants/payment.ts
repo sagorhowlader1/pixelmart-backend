@@ -39,3 +39,8 @@ export const PAYABLE_ORDER_STATUS = "PENDING_PAYMENT" as const;
 
 /** Payment statuses from which a new payment attempt may be started. */
 export const PAYABLE_PAYMENT_STATUSES = ["UNPAID", "FAILED"] as const;
+
+/** Admin payment-list defaults and limit cap. */
+export const ADMIN_PAYMENT_DEFAULT_PAGE = 1;
+export const ADMIN_PAYMENT_DEFAULT_LIMIT = 20;
+export const ADMIN_PAYMENT_MAX_LIMIT = 100;

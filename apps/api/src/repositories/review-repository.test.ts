@@ -769,4 +769,126 @@ describe("review repository", () => {
       code: "INVALID_ID",
     });
   });
+
+  describe("seller reply upsert", () => {
+    function replyDocument(overrides: Partial<ReviewDocument> = {}): ReviewDocument {
+      return storedDocument({
+        sellerReply: {
+          authorId: new ObjectId(sellerId),
+          text: "Thanks for your purchase!",
+          createdAt: new Date("2026-01-05T00:00:00.000Z"),
+          updatedAt: new Date("2026-01-05T00:00:00.000Z"),
+        },
+        ...overrides,
+      });
+    }
+
+    it("updates the seller's own reply without touching createdAt and sets updatedAt", async () => {
+      const reviews = fakeReviews([replyDocument()]);
+      reviews.stubs.findOneAndUpdate.mockResolvedValue(null);
+      const repository = createReviewRepository({
+        reviews: () => reviews.collection,
+        users: () => reviews.usersCollection,
+        products: () => reviews.productsCollection,
+      });
+
+      // The update path targets the seller's existing reply; the $set must not
+      // include createdAt (so the original creation time is preserved) and must
+      // set updatedAt. Returning null exercises the insert fallback.
+      await repository.upsertReply(reviewId, sellerId, "Edited reply");
+
+      const [filter, update] = reviews.stubs.findOneAndUpdate.mock.calls[0] as unknown as [
+        Record<string, unknown>,
+        { $set: Record<string, unknown> },
+      ];
+      expect(filter).toEqual({
+        _id: new ObjectId(reviewId),
+        status: "ACTIVE",
+        sellerReply: { $exists: true, authorId: new ObjectId(sellerId) },
+      });
+      expect((update.$set as Record<string, unknown>)["sellerReply.text"]).toBe("Edited reply");
+      expect((update.$set as Record<string, unknown>)["sellerReply.createdAt"]).toBeUndefined();
+      expect((update.$set as Record<string, unknown>)["sellerReply.updatedAt"]).toEqual(
+        expect.any(Date),
+      );
+      expect((update.$set as Record<string, unknown>).updatedAt).toEqual(expect.any(Date));
+    });
+
+    it("inserts a reply only when none exists, guarded by sellerReply $exists:false", async () => {
+      const reviews = fakeReviews([replyDocument()]);
+      reviews.stubs.findOneAndUpdate
+        .mockResolvedValueOnce(null) // no existing reply to update
+        .mockResolvedValueOnce(null); // insert also matches nothing (no overwrite)
+      const repository = createReviewRepository({
+        reviews: () => reviews.collection,
+        users: () => reviews.usersCollection,
+        products: () => reviews.productsCollection,
+      });
+
+      const result = await repository.upsertReply(reviewId, sellerId, "New reply");
+
+      expect(result).toBeNull();
+      expect(reviews.stubs.findOneAndUpdate).toHaveBeenCalledTimes(2);
+
+      const [, insertUpdate] = reviews.stubs.findOneAndUpdate.mock.calls[1] as unknown as [
+        Record<string, unknown>,
+        { $set: Record<string, unknown> },
+      ];
+      expect(insertUpdate.$set.sellerReply).toMatchObject({
+        authorId: new ObjectId(sellerId),
+        text: "New reply",
+      });
+      expect((insertUpdate.$set.sellerReply as Record<string, unknown>).createdAt).toEqual(
+        expect.any(Date),
+      );
+      expect((insertUpdate.$set.sellerReply as Record<string, unknown>).updatedAt).toEqual(
+        expect.any(Date),
+      );
+      // The insert filter guards against overwriting an existing reply.
+      expect(reviews.stubs.findOneAndUpdate.mock.calls[1][0]).toEqual({
+        _id: new ObjectId(reviewId),
+        status: "ACTIVE",
+        sellerReply: { $exists: false },
+      });
+    });
+
+    it("does not overwrite a reply belonging to another author and returns null", async () => {
+      const reviews = fakeReviews([replyDocument()]);
+      // First call (update own reply) and second (insert when none) both match nothing.
+      reviews.stubs.findOneAndUpdate.mockResolvedValue(null);
+      const repository = createReviewRepository({
+        reviews: () => reviews.collection,
+        users: () => reviews.usersCollection,
+        products: () => reviews.productsCollection,
+      });
+
+      const result = await repository.upsertReply(reviewId, sellerId, "Sneaky reply");
+
+      expect(result).toBeNull();
+      expect(reviews.stubs.findOneAndUpdate).toHaveBeenCalledTimes(2);
+      // The insert attempt must still carry the $exists:false guard (no overwrite).
+      expect(reviews.stubs.findOneAndUpdate.mock.calls[1][0]).toEqual({
+        _id: new ObjectId(reviewId),
+        status: "ACTIVE",
+        sellerReply: { $exists: false },
+      });
+    });
+
+    it("does not expose the reply on REMOVED reviews", async () => {
+      const removed = replyDocument({ status: "REMOVED" });
+      const reviews = fakeReviews([removed]);
+      reviews.stubs.findOneAndUpdate.mockResolvedValue(null);
+      const repository = createReviewRepository({
+        reviews: () => reviews.collection,
+        users: () => reviews.usersCollection,
+        products: () => reviews.productsCollection,
+      });
+
+      const result = await repository.upsertReply(reviewId, sellerId, "Hi");
+
+      // upsertReply only matches ACTIVE reviews, so it returns null for a REMOVED review.
+      expect(result).toBeNull();
+      expect(reviews.stubs.findOneAndUpdate).toHaveBeenCalledTimes(2);
+    });
+  });
 });

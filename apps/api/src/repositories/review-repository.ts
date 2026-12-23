@@ -34,6 +34,8 @@ export interface ReviewRecord {
   rating: number;
   comment: string;
   status: ReviewStatus;
+  /** Seller response for ACTIVE reviews; null otherwise (e.g., REMOVED). */
+  sellerReply: { authorId: string; text: string; createdAt: Date; updatedAt: Date } | null;
   createdAt: Date;
   updatedAt: Date;
   moderationReason: string | null;
@@ -127,6 +129,7 @@ export interface ReviewRepository {
     moderatedBy: string,
     data: ReviewModerationRecord,
   ): Promise<ReviewRecord | null>;
+  upsertReply(reviewId: string, sellerId: string, text: string): Promise<ReviewRecord | null>;
 }
 
 function toObjectId(id: string, label: string): ObjectId {
@@ -179,10 +182,29 @@ function toReviewRecord(document: ReviewDocument | null): ReviewRecord | null {
       document.moderatedAt === null ||
       document.moderatedAt === undefined ||
       document.moderatedAt instanceof Date
+    ) ||
+    !(
+      document.sellerReply === null ||
+      document.sellerReply === undefined ||
+      (document.sellerReply.authorId instanceof ObjectId &&
+        typeof document.sellerReply.text === "string" &&
+        document.sellerReply.text.trim() !== "" &&
+        document.sellerReply.createdAt instanceof Date &&
+        document.sellerReply.updatedAt instanceof Date)
     )
   ) {
     invalidStoredDocument();
   }
+
+  const sellerReply =
+    document.status === "ACTIVE" && document.sellerReply
+      ? {
+          authorId: document.sellerReply.authorId.toHexString(),
+          text: document.sellerReply.text,
+          createdAt: document.sellerReply.createdAt,
+          updatedAt: document.sellerReply.updatedAt,
+        }
+      : null;
 
   return {
     id: document._id.toHexString(),
@@ -194,6 +216,7 @@ function toReviewRecord(document: ReviewDocument | null): ReviewRecord | null {
     rating: document.rating,
     comment: document.comment,
     status: document.status,
+    sellerReply,
     createdAt: document.createdAt,
     updatedAt: document.updatedAt,
     moderationReason: document.moderationReason ?? null,
@@ -635,6 +658,68 @@ export function createReviewRepository(
 
       const record = toReviewRecord(document);
       return record ? ((await hydrateDisplayNames([record]))[0] ?? null) : null;
+    },
+
+    async upsertReply(
+      reviewId: string,
+      sellerId: string,
+      text: string,
+    ): Promise<ReviewRecord | null> {
+      const now = new Date();
+      const reviewObjectId = toObjectId(reviewId, "Review ID");
+      const sellerObjectId = toObjectId(sellerId, "Seller ID");
+
+      // 1) Update the seller's own reply if it already exists.
+      const updated = await reviews().findOneAndUpdate(
+        {
+          _id: reviewObjectId,
+          status: "ACTIVE",
+          sellerReply: { $exists: true, authorId: sellerObjectId },
+        },
+        {
+          $set: {
+            "sellerReply.text": text,
+            "sellerReply.updatedAt": now,
+            updatedAt: now,
+          },
+        },
+        { returnDocument: "after" },
+      );
+      if (updated) {
+        const record = toReviewRecord(updated);
+        return record ? ((await hydrateDisplayNames([record]))[0] ?? null) : null;
+      }
+
+      // 2) Insert a reply only when the review is ACTIVE and has no reply yet.
+      //    The `sellerReply: {$exists:false}` guard prevents overwriting a reply
+      //    that belongs to another author (or a concurrent writer).
+      const inserted = await reviews().findOneAndUpdate(
+        {
+          _id: reviewObjectId,
+          status: "ACTIVE",
+          sellerReply: { $exists: false },
+        },
+        {
+          $set: {
+            sellerReply: {
+              authorId: sellerObjectId,
+              text,
+              createdAt: now,
+              updatedAt: now,
+            },
+            updatedAt: now,
+          },
+        },
+        { returnDocument: "after" },
+      );
+      if (inserted) {
+        const record = toReviewRecord(inserted);
+        return record ? ((await hydrateDisplayNames([record]))[0] ?? null) : null;
+      }
+
+      // 3) No update and no insert: review is missing/REMOVED, or a reply owned by
+      //    another author already exists. The service maps these to 404/409/403.
+      return null;
     },
   };
 }

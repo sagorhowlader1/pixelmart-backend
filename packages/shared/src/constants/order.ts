@@ -40,6 +40,11 @@ export const ORDER_LIST_DEFAULT_PAGE = 1;
 export const ORDER_LIST_DEFAULT_LIMIT = 12;
 export const ORDER_LIST_MAX_LIMIT = 100;
 
+/** Admin order-list defaults and limit cap. */
+export const ADMIN_ORDER_DEFAULT_PAGE = 1;
+export const ADMIN_ORDER_DEFAULT_LIMIT = 20;
+export const ADMIN_ORDER_MAX_LIMIT = 100;
+
 /** Idempotency keys are opaque client-generated identifiers (for example UUIDs). */
 export const IDEMPOTENCY_KEY_MIN_LENGTH = 8;
 export const IDEMPOTENCY_KEY_MAX_LENGTH = 128;

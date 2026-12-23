@@ -1,6 +1,21 @@
 import type { ReviewStatus } from "../constants/review.js";
 import type { PublicProductSummary } from "./product.js";
 
+/** A seller's single response to a review, as returned to clients (no author identity). */
+export interface SellerReplyView {
+  text: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Internal seller reply (includes the server-derived author for authorization). */
+export interface SellerReply {
+  authorId: string;
+  text: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 /** Public review view; Buyer identity is represented only by a display-safe name. */
 export interface ReviewView {
   id: string;
@@ -12,6 +27,8 @@ export interface ReviewView {
   rating: number;
   comment: string;
   status: ReviewStatus;
+  /** Seller response for ACTIVE reviews; null/omitted for REMOVED reviews. */
+  sellerReply?: SellerReplyView | null;
   createdAt: string;
   updatedAt: string;
 }

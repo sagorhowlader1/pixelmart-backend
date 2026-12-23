@@ -38,6 +38,7 @@ function review(overrides: Partial<ReviewRecord> = {}): ReviewRecord {
     rating: 5,
     comment: "Excellent digital product.",
     status: "ACTIVE",
+    sellerReply: null,
     createdAt: now,
     updatedAt: now,
     moderationReason: null,
@@ -106,6 +107,16 @@ function mockService(overrides: Partial<ReviewService> = {}): ReviewService {
     ),
     listByBuyer: vi.fn(async () => page()),
     getProductReviewSummary: vi.fn(async () => ({ averageRating: 5, total: 1 })),
+    upsertReply: vi.fn(async (_seller, _id, input) =>
+      review({
+        sellerReply: {
+          authorId: _seller.id,
+          text: input.text,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      }),
+    ),
     ...overrides,
   };
 }
@@ -553,6 +564,126 @@ describe("review routes", () => {
         code: "PURCHASE_NOT_VERIFIED",
         message: "Purchase not verified.",
       },
+    });
+  });
+
+  describe("seller reply endpoint", () => {
+    const replyPath = REVIEW_API_ROUTES.SELLER_REPLY.replace(":reviewId", reviewId);
+
+    it("allows the owning seller to upsert a reply using JWT identity", async () => {
+      const service = mockService({
+        upsertReply: vi.fn(async (_seller, _id, input) =>
+          review({
+            sellerReply: {
+              authorId: _seller.id,
+              text: input.text,
+              createdAt: new Date("2026-01-05T00:00:00.000Z"),
+              updatedAt: new Date("2026-01-05T00:00:00.000Z"),
+            },
+          }),
+        ),
+      });
+      const app = createTestApp(service);
+
+      const response = await request(app)
+        .put(replyPath)
+        .set("x-test-role", "seller")
+        .set("x-test-user-id", sellerId)
+        .send({ text: "Thanks for your purchase!" });
+
+      expect(response.status).toBe(200);
+      expect(service.upsertReply).toHaveBeenCalledWith(
+        expect.objectContaining({ id: sellerId, role: "seller" }),
+        reviewId,
+        expect.objectContaining({ text: "Thanks for your purchase!" }),
+      );
+      expect(response.body.data.review.sellerReply).toMatchObject({
+        text: "Thanks for your purchase!",
+      });
+      expect(response.body.data.review.sellerReply.authorId).toBeUndefined();
+      // Internal authorId is preserved in MongoDB but must not leak in the public/seller response.
+      expect(JSON.stringify(response.body)).not.toContain("authorId");
+      // sellerId/buyerId/moderatedBy must not leak
+      expect(JSON.stringify(response.body)).not.toContain("buyerId");
+      expect(JSON.stringify(response.body)).not.toContain("sellerId");
+      expect(JSON.stringify(response.body)).not.toContain("moderatedBy");
+    });
+
+    it("rejects a buyer and an admin from the reply endpoint", async () => {
+      const app = createTestApp(mockService());
+
+      const buyerResponse = await request(app)
+        .put(replyPath)
+        .set("x-test-role", "buyer")
+        .set("x-test-user-id", buyerId)
+        .send({ text: "Hi" });
+      const adminResponse = await request(app)
+        .put(replyPath)
+        .set("x-test-role", "admin")
+        .set("x-test-user-id", adminId)
+        .send({ text: "Hi" });
+
+      expect(buyerResponse.status).toBe(403);
+      expect(adminResponse.status).toBe(403);
+    });
+
+    it("returns 401 when unauthenticated", async () => {
+      const app = createTestApp(mockService());
+
+      const response = await request(app).put(replyPath).send({ text: "Hi" });
+
+      expect(response.status).toBe(401);
+    });
+
+    it("rejects blank, whitespace-only, oversized, and unknown-property bodies", async () => {
+      const service = mockService();
+      const app = createTestApp(service);
+
+      for (const body of [
+        { text: "   " },
+        { text: "x".repeat(501) },
+        { text: "ok", sellerId: buyerId },
+      ]) {
+        const response = await request(app)
+          .put(replyPath)
+          .set("x-test-role", "seller")
+          .set("x-test-user-id", sellerId)
+          .send(body);
+        expect(response.status).toBe(400);
+        expect(response.body.error.code).toBe("VALIDATION_ERROR");
+      }
+      expect(service.upsertReply).not.toHaveBeenCalled();
+    });
+
+    it("maps a removed review to 409 and a cross-author conflict to 409", async () => {
+      const removedService = mockService({
+        upsertReply: vi.fn(async () => {
+          throw new ApiError(409, "REVIEW_REMOVED", "Removed reviews cannot receive replies.");
+        }),
+      });
+      const removed = await request(createTestApp(removedService))
+        .put(replyPath)
+        .set("x-test-role", "seller")
+        .set("x-test-user-id", sellerId)
+        .send({ text: "Hi" });
+      expect(removed.status).toBe(409);
+
+      const conflictService = mockService({
+        upsertReply: vi.fn(async () => {
+          throw new ApiError(
+            409,
+            "REVIEW_REPLY_CONFLICT",
+            "The review reply could not be updated.",
+          );
+        }),
+      });
+      const conflict = await request(createTestApp(conflictService))
+        .put(replyPath)
+        .set("x-test-role", "seller")
+        .set("x-test-user-id", sellerId)
+        .send({ text: "Hi" });
+      expect(conflict.status).toBe(409);
+      expect(conflict.body.error.code).toBe("REVIEW_REPLY_CONFLICT");
     });
   });
 });

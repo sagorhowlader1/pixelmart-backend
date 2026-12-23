@@ -7,6 +7,7 @@ import {
   reviewModerationSchema,
   reviewProductIdSchema,
   reviewUpdateSchema,
+  sellerReplySchema,
   type ApiSuccessPayload,
   type AuthenticatedUser,
   type RecentReviewView,
@@ -42,6 +43,7 @@ export const REVIEW_API_ROUTES = {
   SELLER_MINE: "/api/reviews/seller/me",
   ADMIN_LIST: "/api/reviews/admin",
   ADMIN_REMOVE: "/api/reviews/admin/:reviewId/remove",
+  SELLER_REPLY: "/api/reviews/:reviewId/reply",
 } as const;
 
 interface ReviewsRouterDependencies {
@@ -91,6 +93,13 @@ function toReviewView(record: ReviewRecord): ReviewView {
     rating: record.rating,
     comment: record.comment,
     status: record.status,
+    sellerReply: record.sellerReply
+      ? {
+          text: record.sellerReply.text,
+          createdAt: record.sellerReply.createdAt.toISOString(),
+          updatedAt: record.sellerReply.updatedAt.toISOString(),
+        }
+      : null,
     createdAt: record.createdAt.toISOString(),
     updatedAt: record.updatedAt.toISOString(),
   };
@@ -309,6 +318,18 @@ export function createReviewsRouter(dependencies: ReviewsRouterDependencies = {}
         ...result,
         reviews: result.reviews.map(toReviewView),
       });
+    },
+  );
+
+  router.put(
+    REVIEW_API_ROUTES.SELLER_REPLY,
+    verifyAccessToken,
+    requireSeller,
+    async (request: Request, response: Response) => {
+      const reviewId = objectIdParam(request, "reviewId");
+      const data = sellerReplySchema.parse(request.body);
+      const review = await service.upsertReply(currentUser(request), reviewId, data);
+      send(response, { review: toReviewView(review) });
     },
   );
 

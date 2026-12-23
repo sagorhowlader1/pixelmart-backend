@@ -133,6 +133,7 @@ function review(overrides: Partial<ReviewRecord> = {}): ReviewRecord {
     rating: 5,
     comment: "Excellent digital product.",
     status: "ACTIVE",
+    sellerReply: null,
     createdAt: now,
     updatedAt: now,
     moderationReason: null,
@@ -183,6 +184,7 @@ function createDependencies(
     listBySeller: vi.fn(async () => emptyList()),
     listAll: vi.fn(async () => emptyList()),
     removeByAdmin: vi.fn(async () => null),
+    upsertReply: vi.fn(async () => null),
     ...overrides.reviewRepository,
   };
 
@@ -586,5 +588,181 @@ describe("review service", () => {
     await expect(service.delete(buyer(), reviewId)).rejects.toMatchObject({
       code: "REVIEW_REMOVED",
     });
+  });
+});
+
+describe("review service seller reply", () => {
+  function replyReview(overrides: Partial<ReviewRecord> = {}): ReviewRecord {
+    return review({ sellerReply: null, ...overrides });
+  }
+
+  it("lets the owning seller create a reply", async () => {
+    const { dependencies } = createDependencies({
+      reviewRepository: {
+        findById: vi.fn(async () => replyReview()),
+        upsertReply: vi.fn(async (_id, _seller, text) =>
+          replyReview({
+            sellerReply: {
+              authorId: sellerId,
+              text,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            },
+          }),
+        ),
+      },
+    });
+    const service = createReviewService(dependencies);
+
+    const result = await service.upsertReply(seller(), reviewId, {
+      text: "Thanks for the purchase!",
+    });
+
+    expect(result.sellerReply).toMatchObject({
+      authorId: sellerId,
+      text: "Thanks for the purchase!",
+    });
+    expect(dependencies.reviewRepository.upsertReply).toHaveBeenCalledWith(
+      reviewId,
+      sellerId,
+      "Thanks for the purchase!",
+    );
+  });
+
+  it("lets the owning seller edit their existing reply", async () => {
+    const { dependencies } = createDependencies({
+      reviewRepository: {
+        findById: vi.fn(async () =>
+          replyReview({
+            sellerReply: {
+              authorId: sellerId,
+              text: "Original reply",
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            },
+          }),
+        ),
+        upsertReply: vi.fn(async (_id, _seller, text) =>
+          replyReview({
+            sellerReply: {
+              authorId: sellerId,
+              text,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            },
+          }),
+        ),
+      },
+    });
+    const service = createReviewService(dependencies);
+
+    const result = await service.upsertReply(seller(), reviewId, { text: "Edited reply" });
+
+    expect(result.sellerReply?.text).toBe("Edited reply");
+    expect(dependencies.reviewRepository.upsertReply).toHaveBeenCalledWith(
+      reviewId,
+      sellerId,
+      "Edited reply",
+    );
+  });
+
+  it("rejects a seller replying to another seller's product review", async () => {
+    const { dependencies } = createDependencies({
+      reviewRepository: {
+        findById: vi.fn(async () => replyReview()),
+      },
+      productRepository: {
+        findById: vi.fn(async () => product({ sellerId: "507f1f77bcf86cd799439031" })),
+      },
+    });
+    const service = createReviewService(dependencies);
+
+    await expect(service.upsertReply(seller(), reviewId, { text: "Hi" })).rejects.toMatchObject({
+      statusCode: 403,
+      code: "FORBIDDEN",
+    });
+    expect(dependencies.reviewRepository.upsertReply).not.toHaveBeenCalled();
+  });
+
+  it("rejects editing a reply that belongs to another author", async () => {
+    const { dependencies } = createDependencies({
+      reviewRepository: {
+        findById: vi.fn(async () =>
+          replyReview({
+            sellerReply: {
+              authorId: "507f1f77bcf86cd799439032",
+              text: "Other seller reply",
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            },
+          }),
+        ),
+        upsertReply: vi.fn(async () => replyReview()),
+      },
+    });
+    const service = createReviewService(dependencies);
+
+    await expect(service.upsertReply(seller(), reviewId, { text: "Nope" })).rejects.toMatchObject({
+      statusCode: 403,
+      code: "FORBIDDEN",
+    });
+    expect(dependencies.reviewRepository.upsertReply).not.toHaveBeenCalled();
+  });
+
+  it("rejects replies on removed reviews", async () => {
+    const { dependencies } = createDependencies({
+      reviewRepository: {
+        findById: vi.fn(async () => replyReview({ status: "REMOVED" })),
+      },
+    });
+    const service = createReviewService(dependencies);
+
+    await expect(service.upsertReply(seller(), reviewId, { text: "Hi" })).rejects.toMatchObject({
+      code: "REVIEW_REMOVED",
+    });
+    expect(dependencies.reviewRepository.upsertReply).not.toHaveBeenCalled();
+  });
+
+  it("returns a conflict when the upsert loses the race to another author", async () => {
+    const { dependencies } = createDependencies({
+      reviewRepository: {
+        findById: vi.fn(async () => replyReview()),
+        upsertReply: vi.fn(async () => null),
+      },
+    });
+    const service = createReviewService(dependencies);
+
+    await expect(service.upsertReply(seller(), reviewId, { text: "Hi" })).rejects.toMatchObject({
+      code: "REVIEW_REPLY_CONFLICT",
+    });
+  });
+
+  it("rejects non-seller reply attempts", async () => {
+    const { dependencies } = createDependencies();
+    const service = createReviewService(dependencies);
+
+    await expect(service.upsertReply(buyer(), reviewId, { text: "Hi" })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(service.upsertReply(admin(), reviewId, { text: "Hi" })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+  });
+
+  it("rejects blank or oversized reply text at the service boundary", async () => {
+    const { dependencies } = createDependencies({
+      reviewRepository: {
+        findById: vi.fn(async () => replyReview()),
+      },
+    });
+    const service = createReviewService(dependencies);
+
+    await expect(service.upsertReply(seller(), reviewId, { text: "   " })).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+    await expect(
+      service.upsertReply(seller(), reviewId, { text: "x".repeat(501) }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    expect(dependencies.reviewRepository.upsertReply).not.toHaveBeenCalled();
   });
 });

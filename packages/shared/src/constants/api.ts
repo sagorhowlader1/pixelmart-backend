@@ -39,6 +39,7 @@ export const API_ROUTES = {
   },
   REVIEWS: {
     RECENT: "/api/reviews/recent",
+    REPLY: "/api/reviews/:reviewId/reply",
   },
   PRODUCTS: {
     LIST: "/api/products",
@@ -52,6 +53,19 @@ export const API_ROUTES = {
     BY_ID: "/api/admin/products/:id",
     APPROVE: "/api/admin/products/:id/approve",
     REJECT: "/api/admin/products/:id/reject",
+  },
+  ADMIN_USERS: {
+    LIST: "/api/admin/users",
+    CHANGE_ROLE: "/api/admin/users/:id/role",
+    SET_BLOCKED: "/api/admin/users/:id/blocked",
+  },
+  ADMIN_ORDERS: {
+    LIST: "/api/admin/orders",
+    BY_ID: "/api/admin/orders/:id",
+  },
+  ADMIN_PAYMENTS: {
+    LIST: "/api/admin/payments",
+    BY_ID: "/api/admin/payments/:id",
   },
   DASHBOARD: {
     ADMIN_STATS: "/api/admin/dashboard/stats",

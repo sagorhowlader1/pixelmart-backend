@@ -1,7 +1,4 @@
-import {
-  API_ROUTES,
-  type AuthenticatedUser,
-} from "@pixelmart/shared";
+import { API_ROUTES, type AuthenticatedUser } from "@pixelmart/shared";
 import express from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
@@ -38,6 +35,7 @@ function createFakeService(): DashboardStatsService & {
       totalOrders: 3,
       completedOrders: 2,
       salesRevenue: 5000,
+      monthlySales: [],
       reviewStats: { totalActive: 3, totalRemoved: 0, averageRating: 4.0 },
     })),
     getBuyerStats: vi.fn(async () => ({
@@ -56,8 +54,7 @@ function createTestApp(service: DashboardStatsService): express.Express {
   app.use((req, _res, next) => {
     const role = req.header("x-test-role");
     if (role === "admin" || role === "seller" || role === "buyer") {
-      const defaultId =
-        role === "admin" ? adminId : role === "seller" ? sellerId : buyerId;
+      const defaultId = role === "admin" ? adminId : role === "seller" ? sellerId : buyerId;
       const user: AuthenticatedUser = {
         id: req.header("x-test-user-id") ?? defaultId,
         name: "Test User",

@@ -54,6 +54,12 @@ export interface ReviewService {
   /** Public recent reviews across PUBLISHED products; no authentication is required. */
   listRecentActive(limit?: number): Promise<RecentReviewRecord[]>;
   listBySeller(seller: AuthenticatedUser, query?: ReviewPaginationQuery): Promise<ReviewPageResult>;
+  /** Seller upsert (create-or-edit) of their single reply to a review of their own product. */
+  upsertReply(
+    seller: AuthenticatedUser,
+    reviewId: string,
+    input: { text: string },
+  ): Promise<ReviewRecord>;
   listAll(admin: AuthenticatedUser, query?: ReviewPaginationQuery): Promise<ReviewPageResult>;
   removeByAdmin(
     admin: AuthenticatedUser,
@@ -79,6 +85,7 @@ export interface ReviewServiceDependencies {
     | "listBySeller"
     | "listAll"
     | "removeByAdmin"
+    | "upsertReply"
   >;
   orderRepository: Pick<OrderRepository, "findPaidCompletedByBuyerAndProduct">;
   productRepository: Pick<ProductRepository, "findById">;
@@ -371,6 +378,55 @@ export function createReviewService(dependencies: ReviewServiceDependencies): Re
         throw reviewNotFound();
       }
       return removed;
+    },
+
+    async upsertReply(seller, reviewId, input) {
+      const sellerId = assertSeller(seller);
+      const reviewIdHex = assertObjectId(reviewId, "Review ID");
+      const text = input.text.trim();
+
+      if (text.length === 0) {
+        throw new ApiError(400, "VALIDATION_ERROR", "Reply text is required.");
+      }
+      if (text.length > 500) {
+        throw new ApiError(400, "VALIDATION_ERROR", "Reply text must be at most 500 characters.");
+      }
+
+      const existing = await reviewRepository.findById(reviewIdHex);
+      if (!existing) {
+        throw reviewNotFound();
+      }
+      if (existing.status === "REMOVED") {
+        throw new ApiError(409, "REVIEW_REMOVED", "Removed reviews cannot receive replies.");
+      }
+
+      // The reviewed product must belong to the authenticated seller.
+      const product = await productRepository.findById(existing.productId);
+      if (!product || product.sellerId !== sellerId) {
+        throw new ApiError(403, "FORBIDDEN", "You can reply only to reviews of your own products.");
+      }
+
+      // An existing reply must belong to this seller before it can be updated.
+      if (existing.sellerReply && existing.sellerReply.authorId !== sellerId) {
+        throw new ApiError(403, "FORBIDDEN", "You can only edit your own reply.");
+      }
+
+      const updated = await reviewRepository.upsertReply(reviewIdHex, sellerId, text);
+      if (!updated) {
+        // Race lost (e.g., removed or reply now owned by another author).
+        const current = await reviewRepository.findById(reviewIdHex);
+        if (!current) {
+          throw reviewNotFound();
+        }
+        if (current.status === "REMOVED") {
+          throw new ApiError(409, "REVIEW_REMOVED", "Removed reviews cannot receive replies.");
+        }
+        if (current.sellerReply && current.sellerReply.authorId !== sellerId) {
+          throw new ApiError(403, "FORBIDDEN", "You can only edit your own reply.");
+        }
+        throw new ApiError(409, "REVIEW_REPLY_CONFLICT", "The review reply could not be updated.");
+      }
+      return updated;
     },
 
     async listByBuyer(buyer, query) {

@@ -11,6 +11,18 @@ export interface StatusCount {
   count: number;
 }
 
+/** One calendar month of eligible (PAID + COMPLETED) sales for a seller's products. */
+export interface MonthlySales {
+  /** Calendar month in `YYYY-MM` (UTC) form. */
+  month: string;
+  /** Gross sales: sum of the seller's item line totals for the month. */
+  grossSales: number;
+  /** Platform commission: 10% of gross sales. */
+  platformCommission: number;
+  /** Seller net earnings: 90% of gross sales. */
+  netEarnings: number;
+}
+
 export interface AdminStats {
   totalUsers: number;
   totalSellers: number;
@@ -30,6 +42,8 @@ export interface SellerStats {
   totalOrders: number;
   completedOrders: number;
   salesRevenue: number;
+  /** Per-calendar-month eligible sales with commission and net earnings (ascending by month). */
+  monthlySales: MonthlySales[];
   reviewStats: ReviewStats;
 }
 
