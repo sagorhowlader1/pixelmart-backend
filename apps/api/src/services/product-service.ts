@@ -372,15 +372,24 @@ export function createProductService(dependencies: ProductServiceDependencies): 
         ...(parsed.maxPrice !== undefined ? { maxPrice: parsed.maxPrice } : {}),
       };
 
-      const [records, total] = await Promise.all([
-        repository.findPublic({
-          ...filter,
-          sort: parsed.sort,
-          skip: (parsed.page - 1) * parsed.limit,
-          limit: parsed.limit,
-        }),
-        repository.countPublic(filter),
-      ]);
+      const hasSearch = parsed.search !== undefined;
+
+      const [records, total] = hasSearch
+        ? await repository.findPublicPage({
+            ...filter,
+            sort: parsed.sort,
+            skip: (parsed.page - 1) * parsed.limit,
+            limit: parsed.limit,
+          }).then((page) => [page.products, page.total] as const)
+        : await Promise.all([
+            repository.findPublic({
+              ...filter,
+              sort: parsed.sort,
+              skip: (parsed.page - 1) * parsed.limit,
+              limit: parsed.limit,
+            }),
+            repository.countPublic(filter),
+          ]);
 
       return {
         products: records.map(toPublicProductSummary),

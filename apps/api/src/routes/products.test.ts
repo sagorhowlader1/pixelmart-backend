@@ -249,6 +249,30 @@ function realServiceHarness(
       return [stored];
     }),
     countPublic: vi.fn(async () => (stored && stored.status === "PUBLISHED" ? 1 : 0)),
+    findPublicPage: vi.fn(async (listOptions: PublicProductListOptions = {}) => {
+      if (!stored || stored.status !== "PUBLISHED") {
+        return { products: [], total: 0 };
+      }
+      if (listOptions.categoryId !== undefined && stored.categoryId !== listOptions.categoryId) {
+        return { products: [], total: 0 };
+      }
+      if (listOptions.minPrice !== undefined && stored.regularPrice < listOptions.minPrice) {
+        return { products: [], total: 0 };
+      }
+      if (listOptions.maxPrice !== undefined && stored.regularPrice > listOptions.maxPrice) {
+        return { products: [], total: 0 };
+      }
+      const search = listOptions.search?.trim().toLowerCase();
+      if (
+        search &&
+        ![stored.name, stored.shortDescription, stored.fullDescription, ...stored.tags, stored.fileType].some(
+          (value) => value.toLowerCase().includes(search),
+        )
+      ) {
+        return { products: [], total: 0 };
+      }
+      return { products: [stored], total: 1 };
+    }),
     updateBySellerId: vi.fn(async (id: string, ownerId: string, data: ProductUpdateRecord) => {
       if (!stored || stored.id !== id || stored.sellerId !== ownerId) {
         return null;
@@ -466,7 +490,7 @@ describe("product routes", () => {
         limit: 12,
         totalPages: 1,
       });
-      expect(harness.repository.findPublic).toHaveBeenCalledWith({
+      expect(harness.repository.findPublicPage).toHaveBeenCalledWith({
         search: "bundle",
         categoryId,
         minPrice: 10,
@@ -475,12 +499,8 @@ describe("product routes", () => {
         skip: 0,
         limit: 12,
       });
-      expect(harness.repository.countPublic).toHaveBeenCalledWith({
-        search: "bundle",
-        categoryId,
-        minPrice: 10,
-        maxPrice: 50,
-      });
+      expect(harness.repository.findPublic).not.toHaveBeenCalled();
+      expect(harness.repository.countPublic).not.toHaveBeenCalled();
 
       const serialized = JSON.stringify(response.body);
       expect(serialized).not.toContain(sellerId);

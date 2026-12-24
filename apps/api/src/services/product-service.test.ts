@@ -160,6 +160,7 @@ function fakeRepository(overrides: Partial<ProductRepository> = {}): ProductRepo
     findBySellerId: vi.fn(async () => [makeRecord()]),
     findByStatus: vi.fn(async () => [makeRecord()]),
     findPublic: vi.fn(async () => [makeRecord()]),
+    findPublicPage: vi.fn(async () => ({ products: [makeRecord()], total: 1 })),
     countPublic: vi.fn(async () => 1),
     updateBySellerId: vi.fn(async (_id: string, _sellerId: string, data: ProductUpdateRecord) => {
       const existing = makeRecord();
@@ -403,6 +404,7 @@ describe("product service", () => {
 
   it("lists public products with safe summaries and pagination metadata", async () => {
     const repository = fakeRepository({
+      findPublicPage: vi.fn(async () => ({ products: [makeRecord()], total: 25 })),
       findPublic: vi.fn(async () => [makeRecord()]),
       countPublic: vi.fn(async () => 25),
     });
@@ -421,7 +423,7 @@ describe("product service", () => {
       limit: 10,
     });
 
-    expect(repository.findPublic).toHaveBeenCalledWith({
+    expect(repository.findPublicPage).toHaveBeenCalledWith({
       search: "creator bundle",
       categoryId,
       minPrice: 10,
@@ -430,12 +432,8 @@ describe("product service", () => {
       skip: 10,
       limit: 10,
     });
-    expect(repository.countPublic).toHaveBeenCalledWith({
-      search: "creator bundle",
-      categoryId,
-      minPrice: 10,
-      maxPrice: 60,
-    });
+    expect(repository.findPublic).not.toHaveBeenCalled();
+    expect(repository.countPublic).not.toHaveBeenCalled();
     expect(result).toEqual({
       products: [
         {
@@ -466,6 +464,32 @@ describe("product service", () => {
     expect(serialized).not.toContain("digitalFile");
     expect(serialized).not.toContain("storageKey");
     expect(serialized).not.toContain('"status"');
+  });
+
+  it("lists public products without search using the simple find/count path", async () => {
+    const record = makeRecord();
+    const repository = fakeRepository({
+      findPublicPage: vi.fn(async () => ({ products: [], total: 0 })),
+      findPublic: vi.fn(async () => [record]),
+      countPublic: vi.fn(async () => 7),
+    });
+    const service = createProductService({
+      repository,
+      categoryRepository: fakeCategoryRepository(),
+    });
+
+    const result = await service.listPublic({ categoryId, sort: "oldest", page: 1, limit: 5 });
+
+    expect(repository.findPublicPage).not.toHaveBeenCalled();
+    expect(repository.findPublic).toHaveBeenCalledWith({
+      categoryId,
+      sort: "oldest",
+      skip: 0,
+      limit: 5,
+    });
+    expect(repository.countPublic).toHaveBeenCalledWith({ categoryId });
+    expect(result.total).toBe(7);
+    expect(result.products).toEqual([toPublicProductSummary(record)]);
   });
 
   it("uses default public catalog pagination and sorts newest first", async () => {
@@ -507,6 +531,30 @@ describe("product service", () => {
       height: 600,
     });
     expect(JSON.stringify(summary)).not.toContain("secret/thumb-key");
+  });
+
+  it("routes seller-name searches through the aggregation page path", async () => {
+    const repository = fakeRepository({
+      findPublicPage: vi.fn(async () => ({ products: [makeRecord()], total: 3 })),
+      findPublic: vi.fn(async () => [makeRecord()]),
+      countPublic: vi.fn(async () => 3),
+    });
+    const service = createProductService({
+      repository,
+      categoryRepository: fakeCategoryRepository(),
+    });
+
+    const result = await service.listPublic({ search: "Ava Seller", page: 1, limit: 10 });
+
+    expect(repository.findPublicPage).toHaveBeenCalledWith({
+      search: "Ava Seller",
+      sort: "newest",
+      skip: 0,
+      limit: 10,
+    });
+    expect(repository.findPublic).not.toHaveBeenCalled();
+    expect(result.total).toBe(3);
+    expect(result.totalPages).toBe(1);
   });
 
   it("rejects invalid public catalog queries before querying", async () => {

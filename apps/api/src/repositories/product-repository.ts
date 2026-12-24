@@ -5,7 +5,7 @@ import {
   type ProductStatus,
   type PublicProductSort,
 } from "@pixelmart/shared";
-import { MongoServerError, ObjectId, type Collection, type Filter } from "mongodb";
+import { MongoServerError, ObjectId, type Collection, type Document, type Filter } from "mongodb";
 
 import { ApiError } from "../common/api-error.js";
 import { getCollection } from "../db/collections.js";
@@ -117,6 +117,7 @@ export interface ProductRepository {
   findBySellerId(sellerId: string, options?: ProductListOptions): Promise<ProductRecord[]>;
   findByStatus(status: ProductStatus, options?: ProductListOptions): Promise<ProductRecord[]>;
   findPublic(options?: PublicProductListOptions): Promise<ProductRecord[]>;
+  findPublicPage(options?: PublicProductListOptions): Promise<PublicProductPage>;
   countPublic(filter?: PublicProductFilter): Promise<number>;
   updateBySellerId(
     id: string,
@@ -252,10 +253,30 @@ function buildPublicFilter(filter: PublicProductFilter = {}): Filter<ProductDocu
   const search = filter.search?.trim();
   if (search) {
     const pattern = new RegExp(escapeRegExp(search), "i");
-    query.$or = [{ name: pattern }, { shortDescription: pattern }, { fullDescription: pattern }];
+    query.$or = [
+      { name: pattern },
+      { shortDescription: pattern },
+      { fullDescription: pattern },
+      { tags: pattern },
+      { fileType: pattern },
+    ];
   }
 
   return query;
+}
+
+/**
+ * Public product page with seller-name search support.
+ *
+ * Extends the simple public filter with a `$lookup` into the `user` and
+ * `sellerProfiles` collections so the search term can also match a creator's
+ * display name or store name. Results and totals are produced by a single
+ * `$facet` so pagination and `total` remain consistent. Only PUBLISHED
+ * products are returned.
+ */
+export interface PublicProductPage {
+  products: ProductRecord[];
+  total: number;
 }
 
 function publicSortSpec(sort: PublicProductSort = "newest"): Record<string, 1 | -1> {
@@ -424,6 +445,102 @@ export function createProductRepository(
 
     async countPublic(filter: PublicProductFilter = {}): Promise<number> {
       return products().countDocuments(buildPublicFilter(filter));
+    },
+
+    async findPublicPage(options: PublicProductListOptions = {}): Promise<PublicProductPage> {
+      const search = options.search?.trim();
+      const baseMatch: Record<string, unknown> = { status: "PUBLISHED" };
+
+      if (options.categoryId !== undefined) {
+        baseMatch.categoryId = toObjectId(options.categoryId, "Category ID");
+      }
+      if (options.minPrice !== undefined || options.maxPrice !== undefined) {
+        const price: Record<string, number> = {};
+        if (options.minPrice !== undefined) {
+          if (!Number.isFinite(options.minPrice) || options.minPrice < 0) {
+            throw new ApiError(400, "VALIDATION_ERROR", "Minimum price must be a non-negative number.");
+          }
+          price.$gte = options.minPrice;
+        }
+        if (options.maxPrice !== undefined) {
+          if (!Number.isFinite(options.maxPrice) || options.maxPrice < 0) {
+            throw new ApiError(400, "VALIDATION_ERROR", "Maximum price must be a non-negative number.");
+          }
+          price.$lte = options.maxPrice;
+        }
+        if (options.maxPrice !== undefined && options.minPrice !== undefined && options.maxPrice < options.minPrice) {
+          throw new ApiError(400, "VALIDATION_ERROR", "Maximum price must be greater than or equal to minimum price.");
+        }
+        baseMatch.regularPrice = price;
+      }
+
+      const lookupSeller = {
+        $lookup: {
+          from: "user",
+          localField: "sellerId",
+          foreignField: "_id",
+          as: "seller",
+          pipeline: [{ $project: { name: 1 } }],
+        },
+      };
+      const lookupProfile = {
+        $lookup: {
+          from: "sellerProfiles",
+          localField: "sellerId",
+          foreignField: "userId",
+          as: "profile",
+          pipeline: [{ $project: { storeName: 1 } }, { $limit: 1 }],
+        },
+      };
+
+      const stages: Document[] = [baseMatch];
+
+      if (search) {
+        const pattern = new RegExp(escapeRegExp(search), "i");
+        stages.push(
+          lookupSeller,
+          lookupProfile,
+          {
+            $match: {
+              $or: [
+                { name: pattern },
+                { shortDescription: pattern },
+                { fullDescription: pattern },
+                { tags: pattern },
+                { fileType: pattern },
+                { seller: { $elemMatch: { name: pattern } } },
+                { profile: { $elemMatch: { storeName: pattern } } },
+              ],
+            },
+          },
+        );
+      } else {
+        stages.push(lookupSeller, lookupProfile);
+      }
+
+      stages.push(
+        { $addFields: { sellerName: { $ifNull: [{ $arrayElemAt: ["$seller.name", 0] }, null] } } },
+        { $sort: publicSortSpec(options.sort) },
+        {
+          $facet: {
+            items: [
+              ...(options.skip !== undefined ? [{ $skip: options.skip }] : []),
+              ...(options.limit !== undefined ? [{ $limit: options.limit }] : []),
+            ],
+            total: [{ $count: "count" }],
+          },
+        },
+      );
+
+      const [result] = await products().aggregate(stages).toArray();
+
+      const items = (result?.items ?? []) as ProductDocument[];
+      const total = result?.total?.[0]?.count ?? 0;
+
+      return {
+        products: items.map((document) => toProductRecord(document) as ProductRecord),
+        total,
+      };
     },
 
     async updateBySellerId(

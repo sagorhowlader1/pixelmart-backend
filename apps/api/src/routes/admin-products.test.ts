@@ -106,6 +106,7 @@ function fakeRepository(initial: ProductRecord | null = productRecord()) {
       stored && stored.status === status ? [stored] : [],
     ),
     findPublic: vi.fn(async () => []),
+    findPublicPage: vi.fn(async () => ({ products: [], total: 0 })),
     countPublic: vi.fn(async () => 0),
     updateBySellerId: vi.fn(async (_id: string, _ownerId: string, _data: ProductUpdateRecord) => {
       if (!stored) {
