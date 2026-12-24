@@ -27,6 +27,8 @@ export interface ProductDocument extends Document {
   rejectionReason?: string | null;
   reviewedBy?: ObjectId | null;
   reviewedAt?: Date | null;
+  /** Populated by aggregation lookups (e.g. public listings) with the seller's display name. */
+  sellerName?: string;
   createdAt: Date;
   updatedAt: Date;
 }

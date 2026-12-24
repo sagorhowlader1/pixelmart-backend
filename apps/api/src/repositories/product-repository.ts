@@ -36,6 +36,8 @@ export interface ProductRecord {
   rejectionReason: string | null;
   reviewedBy: string | null;
   reviewedAt: Date | null;
+  /** Seller display name, when the public query enriched it. */
+  sellerName?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -193,6 +195,7 @@ function toProductRecord(document: ProductDocument | null): ProductRecord | null
     rejectionReason: document.rejectionReason ?? null,
     reviewedBy: document.reviewedBy?.toHexString() ?? null,
     reviewedAt: document.reviewedAt ?? null,
+    sellerName: document.sellerName ?? null,
     createdAt: document.createdAt,
     updatedAt: document.updatedAt,
   };
@@ -429,18 +432,26 @@ export function createProductRepository(
     async findPublic(options: PublicProductListOptions = {}): Promise<ProductRecord[]> {
       const filter = buildPublicFilter(options);
       const sort = publicSortSpec(options.sort);
-      let cursor = products().find(filter).sort(sort);
 
-      if (options.skip !== undefined) {
-        cursor = cursor.skip(options.skip);
-      }
+      const stages: Document[] = [
+        { $match: filter },
+        {
+          $lookup: {
+            from: "user",
+            localField: "sellerId",
+            foreignField: "_id",
+            as: "seller",
+            pipeline: [{ $project: { name: 1 } }],
+          },
+        },
+        { $addFields: { sellerName: { $ifNull: [{ $arrayElemAt: ["$seller.name", 0] }, null] } } },
+        { $sort: sort },
+        ...(options.skip !== undefined ? [{ $skip: options.skip }] : []),
+        ...(options.limit !== undefined ? [{ $limit: options.limit }] : []),
+      ];
 
-      if (options.limit !== undefined) {
-        cursor = cursor.limit(options.limit);
-      }
-
-      const documents = await cursor.toArray();
-      return documents.map((document) => toProductRecord(document) as ProductRecord);
+      const documents = await products().aggregate(stages).toArray();
+      return documents.map((document) => toProductRecord(document as ProductDocument) as ProductRecord);
     },
 
     async countPublic(filter: PublicProductFilter = {}): Promise<number> {

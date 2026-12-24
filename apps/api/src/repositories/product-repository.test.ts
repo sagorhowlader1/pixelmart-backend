@@ -406,7 +406,9 @@ describe("product repository", () => {
   it("lists and counts public products with search, filters, sort, and pagination", async () => {
     const products = fakeProducts();
     const stored = document({ status: "PUBLISHED" });
-    products.cursor.toArray.mockResolvedValue([stored]);
+    products.stubs.aggregate.mockReturnValue({
+      toArray: async (): Promise<Array<Record<string, unknown>>> => [stored],
+    });
     const repository = createProductRepository({ products: () => products.collection });
 
     const results = await repository.findPublic({
@@ -419,7 +421,10 @@ describe("product repository", () => {
       limit: 12,
     });
 
-    expect(products.stubs.find).toHaveBeenCalledWith({
+    const pipeline = products.stubs.aggregate.mock.calls[0]?.[0] as Record<string, unknown>[];
+    expect(Array.isArray(pipeline)).toBe(true);
+    // First stage: the public match (PUBLISHED + filters + text $or).
+    expect(pipeline[0]).toEqual({ $match: expect.objectContaining({
       status: "PUBLISHED",
       categoryId: new ObjectId(categoryId),
       regularPrice: { $gte: 10, $lte: 50 },
@@ -430,23 +435,33 @@ describe("product repository", () => {
         { tags: expect.any(RegExp) },
         { fileType: expect.any(RegExp) },
       ],
-    });
-    const filter = products.stubs.find.mock.calls[0]?.[0] as {
-      $or: [{ name: RegExp }, { shortDescription: RegExp }, { fullDescription: RegExp }, { tags: RegExp }, { fileType: RegExp }];
-    };
+    }) });
+    const filter = (pipeline[0] as { $match: { $or: [{ name: RegExp }, { shortDescription: RegExp }, { fullDescription: RegExp }, { tags: RegExp }, { fileType: RegExp }] } }).$match;
     expect(filter.$or[0].name.source).toBe("100% \\(bundle\\)");
     expect(filter.$or[0].name.flags).toBe("i");
     expect(filter.$or[1].shortDescription.source).toBe("100% \\(bundle\\)");
     expect(filter.$or[2].fullDescription.source).toBe("100% \\(bundle\\)");
     expect(filter.$or[3].tags.source).toBe("100% \\(bundle\\)");
     expect(filter.$or[4].fileType.source).toBe("100% \\(bundle\\)");
-    expect(products.cursor.sort).toHaveBeenCalledWith({
+    // Seller lookup + sellerName enrichment before sort/skip/limit.
+    const lookupStages = pipeline.filter((stage) => stage.$lookup !== undefined);
+    expect(lookupStages.length).toBe(1);
+    expect(lookupStages[0]?.$lookup).toMatchObject({
+      from: "user",
+      localField: "sellerId",
+      foreignField: "_id",
+    });
+    const addFields = pipeline.find((stage) => stage.$addFields !== undefined)?.$addFields as Record<string, unknown>;
+    expect(addFields).toMatchObject({
+      sellerName: { $ifNull: [{ $arrayElemAt: ["$seller.name", 0] }, null] },
+    });
+    expect(pipeline.find((stage) => stage.$sort !== undefined)?.$sort).toEqual({
       regularPrice: 1,
       createdAt: -1,
       _id: -1,
     });
-    expect(products.cursor.skip).toHaveBeenCalledWith(12);
-    expect(products.cursor.limit).toHaveBeenCalledWith(12);
+    expect(pipeline.find((stage) => stage.$skip !== undefined)?.$skip).toBe(12);
+    expect(pipeline.find((stage) => stage.$limit !== undefined)?.$limit).toBe(12);
     expect(results).toHaveLength(1);
     expect(results[0]?.status).toBe("PUBLISHED");
 
@@ -475,12 +490,16 @@ describe("product repository", () => {
     ["price-desc", { regularPrice: -1, createdAt: -1, _id: -1 }],
   ] as const)("applies the public sort option %s", async (sort, expectedSort) => {
     const products = fakeProducts();
+    products.stubs.aggregate.mockReturnValue({
+      toArray: async (): Promise<Array<Record<string, unknown>>> => [],
+    });
     const repository = createProductRepository({ products: () => products.collection });
 
     await repository.findPublic({ sort });
 
-    expect(products.stubs.find).toHaveBeenCalledWith({ status: "PUBLISHED" });
-    expect(products.cursor.sort).toHaveBeenCalledWith(expectedSort);
+    const pipeline = products.stubs.aggregate.mock.calls[0]?.[0] as Record<string, unknown>[];
+    expect(pipeline[0]).toEqual({ $match: { status: "PUBLISHED" } });
+    expect(pipeline.find((stage) => stage.$sort !== undefined)?.$sort).toEqual(expectedSort);
   });
 
   it("findPublicPage aggregates with seller lookups and faceted totals", async () => {
@@ -555,15 +574,18 @@ describe("product repository", () => {
 
   it("omits empty public filters and rejects invalid filters before querying", async () => {
     const products = fakeProducts();
+    products.stubs.aggregate.mockReturnValue({
+      toArray: async (): Promise<Array<Record<string, unknown>>> => [],
+    });
     products.stubs.countDocuments.mockResolvedValue(0);
     const repository = createProductRepository({ products: () => products.collection });
 
     await repository.findPublic({ search: "   " });
-    expect(products.stubs.find).toHaveBeenCalledWith({ status: "PUBLISHED" });
+    expect(products.stubs.aggregate).toHaveBeenCalledWith([{ $match: { status: "PUBLISHED" } }, expect.anything(), expect.anything(), expect.anything()]);
     await expect(repository.countPublic({})).resolves.toBe(0);
     expect(products.stubs.countDocuments).toHaveBeenCalledWith({ status: "PUBLISHED" });
 
-    products.stubs.find.mockClear();
+    products.stubs.aggregate.mockClear();
     products.stubs.countDocuments.mockClear();
 
     await expect(repository.findPublic({ categoryId: "bad-id" })).rejects.toMatchObject({
@@ -585,7 +607,7 @@ describe("product repository", () => {
       statusCode: 400,
       code: "VALIDATION_ERROR",
     });
-    expect(products.stubs.find).not.toHaveBeenCalled();
+    expect(products.stubs.aggregate).not.toHaveBeenCalled();
     expect(products.stubs.countDocuments).not.toHaveBeenCalled();
   });
 

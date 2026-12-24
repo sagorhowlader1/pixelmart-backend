@@ -194,6 +194,7 @@ export function toPublicProductSummary(record: ProductRecord): PublicProductSumm
     thumbnail: toPublicThumbnail(record.thumbnail),
     regularPrice: record.regularPrice,
     discountPrice: record.discountPrice,
+    sellerName: record.sellerName ?? null,
     tags: record.tags,
     fileType: record.fileType,
     createdAt: record.createdAt.toISOString(),

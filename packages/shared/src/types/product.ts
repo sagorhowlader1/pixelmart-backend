@@ -76,6 +76,8 @@ export interface PublicProductSummary {
   thumbnail: PublicProductThumbnail;
   regularPrice: number;
   discountPrice: number | null;
+  /** Seller display name, when the public listing enriched it. */
+  sellerName?: string | null;
   tags: string[];
   fileType: string;
   createdAt: string;

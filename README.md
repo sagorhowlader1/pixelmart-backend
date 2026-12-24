@@ -64,6 +64,7 @@ PixelMart/
 ### Product search, filtering, sorting, and pagination
 
 - Public catalog and seller product lists support search, category, min/max price, status, sorting (e.g. newest/oldest), and pagination (bounded limit) via the products API and the catalog UI. Query parameters are validated; filters and pagination combine.
+- Public product summaries include the seller's display name (`sellerName`), resolved via a server-side `$lookup` to the user collection (not a service-side bulk lookup); the homepage featured-products card shows "Sold by {sellerName}" when available.
 
 ### Cart, checkout, Stripe payments, and webhooks
 
@@ -95,7 +96,7 @@ PixelMart/
 
 ### AI product recommendations
 
-- `POST /api/recommendations` (buyer-only) uses Google Gemini (`@google/genai`, model `gemini-3.8-flash`) to generate product recommendations from published catalog context. The service validates returned product IDs against fetched products and returns only real products; it classifies upstream errors (503/429/timeout/other) into appropriate responses. Leaving `AI_API_KEY` empty disables the feature (503). See `apps/api/src/services/recommendation-service.ts` and `apps/web/components/home/ai-recommendations.tsx`.
+- `POST /api/recommendations` (any authenticated user) uses Google Gemini (`@google/genai`, model `gemini-3.8-flash`) to generate product recommendations from published catalog context. The service validates returned product IDs against fetched products and returns only real products; it classifies upstream errors (503/429/timeout/other) into appropriate responses. Leaving `AI_API_KEY` empty disables the feature (503). See `apps/api/src/services/recommendation-service.ts` and `apps/web/components/home/ai-recommendations.tsx`.
 
 ## Authentication and role-based access
 
@@ -115,7 +116,7 @@ PixelMart/
 
 ## Gemini AI recommendation integration
 
-- Server-side only: `AI_API_KEY` (leave empty to disable). Used by `POST /api/recommendations` (buyer-only).
+- Server-side only: `AI_API_KEY` (leave empty to disable). Used by `POST /api/recommendations` (any authenticated user).
 - The service fetches published products as context, calls Gemini (`@google/genai`, model `gemini-3.8-flash`), validates returned IDs against the catalog, and returns only real products. Timeouts/retries and error classification (503/429/timeout/other) are handled; invalid model output yields a `502` failure.
 
 ## MongoDB Native Driver
@@ -203,7 +204,7 @@ corepack pnpm build
 - `lint` / `format:check` run ESLint / Prettier across the repo (`format` writes).
 - `build` compiles shared, then the web (Next) and API (`tsc -p tsconfig.build.json`) production bundles; API runs via `node dist/server.js`.
 
-Note: the web test suite includes `components/home/ai-recommendations.test.tsx`, which currently has two pre-existing TypeScript errors (see Known limitations). The test suite itself passes; these are type errors in that one test file.
+Note: the web test suite includes `components/home/ai-recommendations.test.tsx`; it passes with no known TypeScript errors.
 
 ## Deployment
 
@@ -221,7 +222,7 @@ Note: the web test suite includes `components/home/ai-recommendations.test.tsx`,
 
 ## Known limitations (verified)
 
-- Two pre-existing TypeScript errors in the frontend test file `apps/web/components/home/ai-recommendations.test.tsx`: line ~46 passes no `callbackUrl` to `AiRecommendationsLoginPrompt`, and line ~58 passes an `isBuyer` prop that is not on `AiRecommendationsFormProps`. These are type errors only; the Vitest suite still passes. They were not modified.
+- No known TypeScript errors in the frontend test suite (the earlier `ai-recommendations.test.tsx` `callbackUrl`/`isBuyer` issues were resolved).
 - Admin review moderation currently supports removal with a reason only; restore/approve and append-only audit history are not implemented.
 - Stripe webhook idempotency relies on order/PAID and PaymentIntent-state guards rather than a stored event-id ledger.
 - Dashboard statistics are lifetime totals (no date-range filtering), and admin/seller revenue aggregate different sources (payments vs paid/completed order line totals), so figures can differ.
