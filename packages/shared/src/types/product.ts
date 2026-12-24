@@ -83,6 +83,19 @@ export interface PublicProductSummary {
   createdAt: string;
 }
 
+/** Public creator summary for homepage showcases. Excludes email and internal data. */
+export interface PublicCreator {
+  id: string;
+  displayName: string;
+  profileImage: string | null;
+  publishedProductCount: number;
+}
+
+export interface PublicCreatorListData {
+  creators: PublicCreator[];
+  limit: number;
+}
+
 /** Validated, normalized public catalog query used by services and API clients. */
 export interface PublicProductListQuery {
   search?: string;

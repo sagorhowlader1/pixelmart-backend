@@ -48,6 +48,9 @@ export const API_ROUTES = {
     UPLOAD_IMAGE: "/api/products/images",
     MINE_BY_ID: "/api/products/mine/:id",
   },
+  CREATORS: {
+    LIST: "/api/creators",
+  },
   ADMIN_PRODUCTS: {
     LIST: "/api/admin/products",
     BY_ID: "/api/admin/products/:id",

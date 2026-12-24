@@ -14,6 +14,7 @@ import { adminUsersRouter } from "./routes/admin-users.js";
 import { adminOrdersRouter } from "./routes/admin-orders.js";
 import { adminPaymentsRouter } from "./routes/admin-payments.js";
 import { cartRouter } from "./routes/cart.js";
+import { creatorsRouter } from "./routes/creators.js";
 import { dashboardStatsRouter } from "./routes/dashboard-stats.js";
 import { ordersRouter } from "./routes/orders.js";
 import { paymentsRouter } from "./routes/payments.js";
@@ -66,6 +67,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
   app.use(sellerApplicationsRouter);
   app.use(adminSellerApplicationsRouter);
   app.use(productsRouter);
+  app.use(creatorsRouter);
   app.use(adminProductsRouter);
   app.use(adminUsersRouter);
   app.use(adminOrdersRouter);
