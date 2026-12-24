@@ -544,6 +544,17 @@ describe("product routes", () => {
       );
     });
 
+    it("accepts the popular sort and passes it to the service", async () => {
+      const service = serviceStub();
+
+      const response = await request(createTestApp(service)).get(`${publicListUrl}?sort=popular&limit=6`);
+
+      expect(response.status).toBe(200);
+      expect(service.listPublic).toHaveBeenCalledWith(
+        expect.objectContaining({ sort: "popular", limit: 6, page: 1 }),
+      );
+    });
+
     it("validates public query parameters and rejects privileged filters", async () => {
       const service = serviceStub();
       const app = createTestApp(service);
@@ -554,7 +565,6 @@ describe("product routes", () => {
         "page=1&page=2",
         "limit=0",
         "limit=101",
-        "sort=popular",
         "categoryId=bad-id",
         "minPrice=-1",
         "minPrice=abc",

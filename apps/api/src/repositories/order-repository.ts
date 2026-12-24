@@ -252,6 +252,10 @@ export function createOrderRepository(
           partialFilterExpression: { idempotencyKeyHash: { $type: "string" } },
         },
         { key: { buyerId: 1, createdAt: -1, _id: -1 }, name: "order_buyer_created_at" },
+        {
+          key: { paymentStatus: 1, orderStatus: 1 },
+          name: "order_payment_status_order_status",
+        },
       ]);
     },
 

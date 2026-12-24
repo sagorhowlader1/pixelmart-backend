@@ -370,8 +370,9 @@ describe("publicProductQuerySchema", () => {
   });
 
   it("rejects unknown or unsupported sort options", () => {
-    expect(isPublicProductSort("popular")).toBe(false);
-    expect(publicProductQuerySchema.safeParse({ sort: "popular" }).success).toBe(false);
+    expect(isPublicProductSort("rating")).toBe(false);
+    expect(publicProductQuerySchema.safeParse({ sort: "rating" }).success).toBe(false);
+    expect(isPublicProductSort("popular")).toBe(true);
   });
 
   it.each([

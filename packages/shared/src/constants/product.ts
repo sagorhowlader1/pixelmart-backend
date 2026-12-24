@@ -43,7 +43,13 @@ export const PRODUCT_IMAGE_ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "ima
 export const PRODUCT_REJECTION_REASON_MAX_LENGTH = 1000;
 
 /** Public catalog sort options. Values are validated by the shared query schema. */
-export const PUBLIC_PRODUCT_SORTS = ["newest", "oldest", "price-asc", "price-desc"] as const;
+export const PUBLIC_PRODUCT_SORTS = [
+  "newest",
+  "oldest",
+  "price-asc",
+  "price-desc",
+  "popular",
+] as const;
 
 export type PublicProductSort = (typeof PUBLIC_PRODUCT_SORTS)[number];
 
@@ -52,6 +58,7 @@ export const PUBLIC_PRODUCT_SORT_LABELS: Record<PublicProductSort, string> = {
   oldest: "Oldest first",
   "price-asc": "Price: low to high",
   "price-desc": "Price: high to low",
+  popular: "Most popular",
 };
 
 export const PUBLIC_PRODUCT_SEARCH_MAX_LENGTH = 100;

@@ -303,6 +303,47 @@ export function createProductRepository(
   const products =
     dependencies.products ?? (() => getCollection<ProductDocument>(PRODUCT_COLLECTION));
 
+  /**
+   * Build the aggregation stage(s) that compute purchased quantity per product
+   * from orders that are both PAID and COMPLETED, then match products to those
+   * totals. The sales figure is used only for ordering and is removed before the
+   * documents are mapped to public records, so it never leaks into the response.
+   */
+  function popularityStages(skip: number | undefined, limit: number | undefined): Document[] {
+    const salesLookup = {
+      $lookup: {
+        from: "orders",
+        let: { productId: "$_id" },
+        pipeline: [
+          {
+            $match: {
+              $expr: { $and: [{ $eq: ["$paymentStatus", "PAID"] }, { $eq: ["$orderStatus", "COMPLETED"] }] },
+              items: { $elemMatch: { productId: "$$productId" } },
+            },
+          },
+          { $unwind: "$items" },
+          { $match: { "items.productId": "$$productId" } },
+          { $group: { _id: null, totalQuantity: { $sum: "$items.quantity" } } },
+        ],
+        as: "sales",
+      },
+    };
+
+    return [
+      salesLookup,
+      {
+        $addFields: {
+          totalSales: { $ifNull: [{ $arrayElemAt: ["$sales.totalQuantity", 0] }, 0] },
+        },
+      },
+      { $sort: { totalSales: -1, createdAt: -1, _id: -1 } },
+      ...(skip !== undefined ? [{ $skip: skip }] : []),
+      ...(limit !== undefined ? [{ $limit: limit }] : []),
+      // Remove the internal sales aggregate before returning public records.
+      { $project: { sales: 0, totalSales: 0 } },
+    ];
+  }
+
   return {
     async ensureIndexes(): Promise<void> {
       // The category repository owns the sparse single-field categoryId index;
@@ -431,6 +472,27 @@ export function createProductRepository(
 
     async findPublic(options: PublicProductListOptions = {}): Promise<ProductRecord[]> {
       const filter = buildPublicFilter(options);
+
+      if (options.sort === "popular") {
+        const stages: Document[] = [
+          { $match: filter },
+          ...popularityStages(options.skip, options.limit),
+          {
+            $lookup: {
+              from: "user",
+              localField: "sellerId",
+              foreignField: "_id",
+              as: "seller",
+              pipeline: [{ $project: { name: 1 } }],
+            },
+          },
+          { $addFields: { sellerName: { $ifNull: [{ $arrayElemAt: ["$seller.name", 0] }, null] } } },
+        ];
+
+        const documents = await products().aggregate(stages).toArray();
+        return documents.map((document) => toProductRecord(document as ProductDocument) as ProductRecord);
+      }
+
       const sort = publicSortSpec(options.sort);
 
       const stages: Document[] = [
@@ -503,6 +565,66 @@ export function createProductRepository(
           pipeline: [{ $project: { storeName: 1 } }, { $limit: 1 }],
         },
       };
+
+      if (options.sort === "popular") {
+        const stages: Document[] = [
+          baseMatch,
+          {
+            $lookup: {
+              from: "orders",
+              let: { productId: "$_id" },
+              pipeline: [
+                {
+                  $match: {
+                    $expr: {
+                      $and: [
+                        { $eq: ["$paymentStatus", "PAID"] },
+                        { $eq: ["$orderStatus", "COMPLETED"] },
+                      ],
+                    },
+                    items: { $elemMatch: { productId: "$$productId" } },
+                  },
+                },
+                { $unwind: "$items" },
+                { $match: { "items.productId": "$$productId" } },
+                { $group: { _id: null, totalQuantity: { $sum: "$items.quantity" } } },
+              ],
+              as: "sales",
+            },
+          },
+          {
+            $addFields: {
+              totalSales: { $ifNull: [{ $arrayElemAt: ["$sales.totalQuantity", 0] }, 0] },
+            },
+          },
+          lookupSeller,
+          {
+            $addFields: {
+              sellerName: { $ifNull: [{ $arrayElemAt: ["$seller.name", 0] }, null] },
+            },
+          },
+          {
+            $facet: {
+              items: [
+                { $sort: { totalSales: -1, createdAt: -1, _id: -1 } },
+                ...(options.skip !== undefined ? [{ $skip: options.skip }] : []),
+                ...(options.limit !== undefined ? [{ $limit: options.limit }] : []),
+                { $project: { sales: 0, totalSales: 0 } },
+              ],
+              total: [{ $count: "count" }],
+            },
+          },
+        ];
+
+        const [result] = await products().aggregate(stages).toArray();
+        const items = (result?.items ?? []) as ProductDocument[];
+        const total = result?.total?.[0]?.count ?? 0;
+
+        return {
+          products: items.map((document) => toProductRecord(document as ProductDocument) as ProductRecord),
+          total,
+        };
+      }
 
       const stages: Document[] = [baseMatch];
 

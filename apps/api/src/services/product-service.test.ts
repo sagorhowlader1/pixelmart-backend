@@ -493,6 +493,28 @@ describe("product service", () => {
     expect(result.products).toEqual([toPublicProductSummary(record)]);
   });
 
+  it("passes the popular sort through to the repository", async () => {
+    const record = makeRecord({ status: "PUBLISHED" });
+    const repository = fakeRepository({
+      findPublic: vi.fn(async () => [record]),
+      countPublic: vi.fn(async () => 1),
+    });
+    const service = createProductService({
+      repository,
+      categoryRepository: fakeCategoryRepository(),
+    });
+
+    const result = await service.listPublic({ sort: "popular", page: 1, limit: 6 });
+
+    expect(repository.findPublic).toHaveBeenCalledWith({
+      sort: "popular",
+      skip: 0,
+      limit: 6,
+    });
+    expect(repository.findPublicPage).not.toHaveBeenCalled();
+    expect(result.products).toEqual([toPublicProductSummary(record)]);
+  });
+
   it("uses default public catalog pagination and sorts newest first", async () => {
     const repository = fakeRepository({
       findPublic: vi.fn(async () => []),
@@ -567,7 +589,7 @@ describe("product service", () => {
     const invalidQueries: PublicProductListQuery[] = [
       { categoryId: "bad-id" },
       { minPrice: 50, maxPrice: 10 },
-      { sort: "popular" as unknown as "newest" },
+      { sort: "rating" as unknown as "newest" },
       { page: 0 },
       { limit: 101 },
       { status: "PUBLISHED" } as unknown as PublicProductListQuery,

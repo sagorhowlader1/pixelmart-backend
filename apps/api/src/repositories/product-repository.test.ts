@@ -502,6 +502,53 @@ describe("product repository", () => {
     expect(pipeline.find((stage) => stage.$sort !== undefined)?.$sort).toEqual(expectedSort);
   });
 
+  it("sorts public products by popularity from paid completed order quantities", async () => {
+    const products = fakeProducts();
+    const stored = document({ status: "PUBLISHED" });
+    products.stubs.aggregate.mockReturnValue({
+      toArray: async (): Promise<Array<Record<string, unknown>>> => [
+        { ...stored, sellerName: "Ava Seller" },
+      ],
+    });
+    const repository = createProductRepository({ products: () => products.collection });
+
+    const results = await repository.findPublic({ sort: "popular", skip: 3, limit: 6 });
+
+    const pipeline = products.stubs.aggregate.mock.calls[0]?.[0] as Record<string, unknown>[];
+    expect(pipeline[0]).toEqual({ $match: { status: "PUBLISHED" } });
+    // Popularity lookup against the orders collection (PAID + COMPLETED).
+    const salesLookup = pipeline.find(
+      (stage) => stage.$lookup !== undefined && (stage.$lookup as { from?: string }).from === "orders",
+    )?.$lookup as { let?: { productId?: unknown }; pipeline?: unknown[] };
+    expect(salesLookup).toBeDefined();
+    expect(salesLookup?.let?.productId).toBe("$_id");
+    const salesStages = (salesLookup?.pipeline ?? []) as Record<string, unknown>[];
+    const orderMatch = salesStages.find((stage) => stage.$match !== undefined)?.$match as Record<string, unknown>;
+    expect(JSON.stringify(orderMatch)).toContain("PAID");
+    expect(JSON.stringify(orderMatch)).toContain("COMPLETED");
+    expect(salesStages.some((stage) => stage.$unwind !== undefined)).toBe(true);
+    expect(salesStages.some((stage) => stage.$group !== undefined)).toBe(true);
+    // Popularity sort happens before skip/limit, with createdAt tie-breaker.
+    const sortStage = pipeline.find((stage) => stage.$sort !== undefined)?.$sort as Record<string, number>;
+    expect(sortStage.totalSales).toBe(-1);
+    expect(sortStage.createdAt).toBe(-1);
+    expect(sortStage._id).toBe(-1);
+    const skipStage = pipeline.find((stage) => stage.$skip !== undefined)?.$skip;
+    const limitStage = pipeline.find((stage) => stage.$limit !== undefined)?.$limit;
+    expect(skipStage).toBe(3);
+    expect(limitStage).toBe(6);
+    // Internal sales aggregates are projected out.
+    const projectStage = pipeline.find((stage) => stage.$project !== undefined)?.$project as Record<string, number>;
+    expect(projectStage.totalSales).toBe(0);
+    expect(projectStage.sales).toBe(0);
+    // Results map to public records without leaking totalSales and keep sellerName.
+    expect(results).toHaveLength(1);
+    expect(results[0]?.status).toBe("PUBLISHED");
+    expect(results[0]?.sellerName).toBe("Ava Seller");
+    expect(results[0]).not.toHaveProperty("totalSales");
+    expect(results[0]).not.toHaveProperty("sales");
+  });
+
   it("findPublicPage aggregates with seller lookups and faceted totals", async () => {
     const products = fakeProducts();
     const stored = document({ status: "PUBLISHED", tags: ["bundle"], fileType: "ZIP" });
@@ -593,7 +640,7 @@ describe("product repository", () => {
       code: "INVALID_ID",
     });
     await expect(
-      repository.findPublic({ sort: "popular" as unknown as "newest" }),
+      repository.findPublic({ sort: "rating" as unknown as "newest" }),
     ).rejects.toMatchObject({ statusCode: 400, code: "VALIDATION_ERROR" });
     await expect(repository.findPublic({ minPrice: -1 })).rejects.toMatchObject({
       statusCode: 400,
